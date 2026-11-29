@@ -913,6 +913,14 @@ if (isset($_GET['delete_inv'])) {
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
 
+  <?php
+$host = $_SERVER['HTTP_HOST'] ?? 'cmakkassociates.com';
+$isLocal = (strpos($host, 'localhost') !== false || strpos($host, '127.0.0.1') !== false);
+$scheme = $isLocal ? 'http://' : 'https://';
+$cleanHost = $isLocal ? $host : 'cmakkassociates.com';
+$baseDir = rtrim(dirname($_SERVER['PHP_SELF'] ?? '/office/invoices.php'), '/\\');
+$baseUrl = $scheme . $cleanHost . ($baseDir === '' || $baseDir === '.' ? '' : $baseDir);
+?>
     <!-- Main Workspace -->
     <div class="main">
         <header class="admin-top-bar">
@@ -1072,9 +1080,9 @@ if (isset($_GET['delete_inv'])) {
                             <colgroup>
                                 <col style="width: 14%;">
                                 <col style="width: 14%;">
-                                <col style="width: 36%;">
+                                <col style="width: 34%;">
                                 <col style="width: 18%;">
-                                <col style="width: 18%;">
+                                <col style="width: 20%;">
                             </colgroup>
                             <thead>
                                 <tr>
@@ -1088,9 +1096,9 @@ if (isset($_GET['delete_inv'])) {
                             <tbody>
                                 <?php
                                 // 1. BUILD FILTERED QUERY
-                                $query = "SELECT i.*, cp.company_name 
-                                          FROM invoices i 
-                                          JOIN client_profiles cp ON i.client_id = cp.client_id";
+                                $query = "SELECT i.*, cp.company_name, cp.owner_name, cp.phone AS client_phone
+                                          FROM invoices i
+                                          JOIN client_profiles cp ON i.client_id COLLATE utf8mb4_general_ci = cp.client_id COLLATE utf8mb4_general_ci";
 
                                 $conditions = [];
 
@@ -1134,6 +1142,21 @@ if (isset($_GET['delete_inv'])) {
                                         $desc_res = $conn->query("SELECT description FROM invoice_items WHERE invoice_id = '$inv_id_db' LIMIT 1");
                                         $desc_row = ($desc_res && $desc_res->num_rows > 0) ? $desc_res->fetch_assoc() : null;
                                         $invoice_desc = $desc_row ? $desc_row['description'] : '';
+
+                                        $pdfUrl = $baseUrl . '/view-invoice.php?inv_no=' . urlencode($inv['invoice_no']);
+                                        $waData = [
+                                            'invoice_no'   => (string)$inv['invoice_no'],
+                                            'company_name' => (string)$inv['company_name'],
+                                            'owner_name'   => (string)($inv['owner_name'] ?? ''),
+                                            'phone'        => (string)($inv['client_phone'] ?? ''),
+                                            'invoice_date' => date('d-m-Y', strtotime($inv['invoice_date'])),
+                                            'due_date'     => date('d-m-Y', strtotime($inv['due_date'])),
+                                            'total'        => number_format($grand_total, 2),
+                                            'balance'      => number_format($balance, 2),
+                                            'description'  => (string)$invoice_desc,
+                                            'pdf_url'      => $pdfUrl,
+                                        ];
+                                        $waJson = htmlspecialchars(json_encode($waData, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8');
                                 ?>
                                         <tr>
                                             <td style="padding:15px 24px;">
@@ -1153,8 +1176,9 @@ if (isset($_GET['delete_inv'])) {
                                             </td>
                                             <td>
                                                 <span class='status-<?php echo htmlspecialchars($status_class); ?>'><?php echo htmlspecialchars($inv['status']); ?></span>
-                                                <div style='margin-top:10px; display:flex; align-items:center; gap:10px;'>
+                                                <div style='margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;'>
                                                     <a href='view-invoice.php?inv_no=<?php echo urlencode($inv['invoice_no']); ?>' target='_blank' style='color:#e11d48;' title='PDF'><i class='fas fa-file-pdf'></i></a>
+                                                    <a href='javascript:void(0)' onclick='openWhatsAppModal(this)' data-wa='<?php echo $waJson; ?>' style='color:#16a34a;' title='Send Invoice on WhatsApp'><i class='fab fa-whatsapp' style='font-size:16px;'></i></a>
                                                     <a href='javascript:void(0)' onclick='openPayModal("<?php echo htmlspecialchars($inv['invoice_no'], ENT_QUOTES); ?>", "<?php echo htmlspecialchars($balance, ENT_QUOTES); ?>")' style='color:#16a34a;' title='Record Payment'><i class='fas fa-coins'></i></a>
                                                     <a href='edit-invoice.php?id=<?php echo urlencode($inv['id']); ?>' style='color:#2563eb;' title='Edit'><i class='fas fa-edit'></i></a>
                                                     <a href='invoices.php?delete_inv=<?php echo urlencode($inv['invoice_no']); ?>' onclick='return confirm("Are you sure you want to delete this invoice?")' style='color:#94a3b8;' title='Delete'><i class='fas fa-trash-alt'></i></a>
@@ -1174,6 +1198,56 @@ if (isset($_GET['delete_inv'])) {
                         </table>
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- WhatsApp Invoice Modal -->
+    <div id="waInvoiceModal" class="modal" style="display:none; position:fixed; inset:0; background:rgba(5,27,52,0.55); z-index:600; align-items:center; justify-content:center; padding:20px;">
+        <div class="modal-content" style="background:var(--card-bg); border:1px solid var(--border); border-top:4px solid #16a34a; border-radius:18px; width:100%; max-width:520px; padding:24px; box-shadow:var(--shadow-lg);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                <h3 style="margin:0; color:var(--navy); font-weight:800; display:flex; align-items:center; gap:8px;">
+                    <i class="fab fa-whatsapp" style="color:#16a34a; font-size:20px;"></i> Send Invoice on WhatsApp
+                </h3>
+                <button type="button" onclick="closeModal('waInvoiceModal')" style="border:none; background:none; font-size:18px; color:var(--text-muted); cursor:pointer;">&times;</button>
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+                <div>
+                    <label style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Client WhatsApp Number</label>
+                    <input type="text" id="wa_phone" placeholder="919876543210" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border); font-size:13px; margin-top:4px; box-sizing:border-box;">
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Template</label>
+                    <select id="wa_template" onchange="applyWaTemplate()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border); font-size:13px; margin-top:4px; background:#fff; box-sizing:border-box;">
+                        <option value="invoice">Invoice</option>
+                        <option value="pending">Payment Pending</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:#f8fafc; border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+                <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:var(--navy); cursor:pointer; margin:0;">
+                    <input type="checkbox" id="wa_attach_pdf" checked onchange="applyWaTemplate()">
+                    Include Invoice PDF Link
+                </label>
+                <a id="wa_pdf_preview" href="#" target="_blank" style="font-size:12px; font-weight:700; color:#e11d48; text-decoration:none;">
+                    <i class="fas fa-file-pdf"></i> Open PDF
+                </a>
+            </div>
+
+            <div style="margin-bottom:14px;">
+                <label style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Message</label>
+                <textarea id="wa_message" rows="7" style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--border); font-family:inherit; font-size:12.5px; line-height:1.5; margin-top:4px; box-sizing:border-box;"></textarea>
+            </div>
+
+            <div style="display:flex; gap:10px;">
+                <button type="button" onclick="sendInvoiceWhatsApp()" style="flex:1; padding:11px 16px; border:none; border-radius:10px; background:#16a34a; color:#fff; font-weight:700; font-size:13px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px;">
+                    <i class="fab fa-whatsapp"></i> Send to WhatsApp
+                </button>
+                <button type="button" onclick="closeModal('waInvoiceModal')" style="padding:11px 16px; border:1px solid var(--border); border-radius:10px; background:#f8fafc; color:var(--text-main); font-weight:600; font-size:13px; cursor:pointer;">
+                    Cancel
+                </button>
             </div>
         </div>
     </div>
@@ -1231,6 +1305,8 @@ if (isset($_GET['delete_inv'])) {
     </div>
 
     <script>
+        let currentWaInvoice = null;
+
         // Live Clock
         function updateClock() {
             const now = new Date();
@@ -1296,6 +1372,62 @@ if (isset($_GET['delete_inv'])) {
                 </div>
             `;
             container.appendChild(newRow);
+        }
+
+        function openWhatsAppModal(el) {
+            const raw = el.getAttribute('data-wa');
+            if (!raw) return;
+            currentWaInvoice = JSON.parse(raw);
+
+            document.getElementById('wa_phone').value = currentWaInvoice.phone || '';
+            document.getElementById('wa_template').value = 'invoice';
+            document.getElementById('wa_attach_pdf').checked = true;
+            document.getElementById('wa_pdf_preview').href = currentWaInvoice.pdf_url || '#';
+            applyWaTemplate();
+
+            document.getElementById('waInvoiceModal').style.display = 'flex';
+        }
+
+        function applyWaTemplate() {
+            if (!currentWaInvoice) return;
+            const tpl = document.getElementById('wa_template').value;
+            const includePdf = document.getElementById('wa_attach_pdf').checked;
+            const recipient = currentWaInvoice.owner_name || currentWaInvoice.company_name || 'Client';
+            const invNo = currentWaInvoice.invoice_no || '';
+            const company = currentWaInvoice.company_name || '';
+            const total = currentWaInvoice.total || '0.00';
+            const balance = currentWaInvoice.balance || '0.00';
+            const dueDate = currentWaInvoice.due_date || '';
+            const descLine = currentWaInvoice.description ? `\nParticulars: ${currentWaInvoice.description}` : '';
+
+            let msg = '';
+            if (tpl === 'pending') {
+                msg = `Dear ${recipient},\n\nPayment is pending for Invoice #${invNo} (${company}).${descLine}\nTotal Amount: ₹${total}\nPending Balance: ₹${balance}\nDue Date: ${dueDate}\n\nRegards,\nKarunesh Kumar & Associates`;
+            } else {
+                msg = `Dear ${recipient},\n\nInvoice #${invNo} for ${company}:${descLine}\nInvoice Date: ${currentWaInvoice.invoice_date || ''}\nTotal Amount: ₹${total}\nPending Balance: ₹${balance}\nDue Date: ${dueDate}\n\nRegards,\nKarunesh Kumar & Associates`;
+            }
+
+            if (includePdf && currentWaInvoice.pdf_url) {
+                msg += `\n\nInvoice PDF: ${currentWaInvoice.pdf_url}`;
+            }
+
+            document.getElementById('wa_message').value = msg;
+        }
+
+        function sendInvoiceWhatsApp() {
+            const rawPhone = document.getElementById('wa_phone').value || '';
+            let digits = rawPhone.replace(/[^0-9]/g, '');
+            if (digits.length === 10) {
+                digits = '91' + digits;
+            }
+            if (!digits) {
+                alert('Please enter a valid client WhatsApp number.');
+                return;
+            }
+
+            const text = document.getElementById('wa_message').value || '';
+            const waUrl = `https://wa.me/${encodeURIComponent(digits)}?text=${encodeURIComponent(text)}`;
+            window.open(waUrl, '_blank', 'noopener,noreferrer');
         }
 
         function openPayModal(invNo, balance) {

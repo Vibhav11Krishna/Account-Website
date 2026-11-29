@@ -699,6 +699,14 @@ if (!$receipts) {
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
 
+  <?php
+$host = $_SERVER['HTTP_HOST'] ?? 'cmakkassociates.com';
+$isLocal = (strpos($host, 'localhost') !== false || strpos($host, '127.0.0.1') !== false);
+$scheme = $isLocal ? 'http://' : 'https://';
+$cleanHost = $isLocal ? $host : 'cmakkassociates.com';
+$baseDir = rtrim(dirname($_SERVER['PHP_SELF'] ?? '/office/receipts.php'), '/\\');
+$baseUrl = $scheme . $cleanHost . ($baseDir === '' || $baseDir === '.' ? '' : $baseDir);
+?>
     <!-- Main Workspace -->
     <div class="main">
         <header class="admin-top-bar">
@@ -799,6 +807,21 @@ if (!$receipts) {
                                         $method_icon = "<i class='fas fa-receipt' style='color:gray;'></i> ";
                                 }
 
+                                $pdfUrl = $baseUrl . '/view_receipt.php?id=' . urlencode($r['receipt_no']);
+                                $waData = [
+                                    'receipt_no'   => (string)$r['receipt_no'],
+                                    'invoice_no'   => (string)$r['invoice_no'],
+                                    'company_name' => (string)($r['company_name'] ?? ''),
+                                    'owner_name'   => (string)($r['owner_name'] ?? ''),
+                                    'phone'        => (string)($r['phone'] ?? $r['client_phone'] ?? ''),
+                                    'date_paid'    => $date,
+                                    'amount_paid'  => number_format((float)$r['amount_paid'], 2),
+                                    'status'       => (string)($r['payment_mode'] ?? ''),
+                                    'method'       => (string)$method,
+                                    'pdf_url'      => $pdfUrl,
+                                ];
+                                $waJson = htmlspecialchars(json_encode($waData, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), ENT_QUOTES, 'UTF-8');
+
                                 echo "<tr>
                                     <td>$date</td>
                                     <td><span class='receipt-pill'>" . htmlspecialchars($r['receipt_no']) . "</span></td>
@@ -808,9 +831,17 @@ if (!$receipts) {
                                     <td><small style='font-weight:600; color:var(--text-muted);'>" . htmlspecialchars($r['payment_mode']) . "</small></td>
                                     <td style='font-weight:700;'>$method_icon " . htmlspecialchars($method) . "</td>
                                     <td>
-                                        <div style='display: flex; gap: 8px;'>
+                                        <div style='display: flex; gap: 8px; align-items: center;'>
                                             <a href='view_receipt.php?id=" . urlencode($r['receipt_no']) . "' target='_blank' class='btn-view' title='View Bill'>
                                                 <i class='fas fa-file-invoice'></i>
+                                            </a>
+                                            <a href='javascript:void(0)'
+                                               onclick='openWhatsAppModal(this)'
+                                               data-wa='$waJson'
+                                               class='btn-view'
+                                               style='color:#16a34a; border-color:#bbf7d0;'
+                                               title='Send Receipt on WhatsApp'>
+                                                <i class='fab fa-whatsapp'></i>
                                             </a>
                                             <a href='javascript:void(0)' 
                                                onclick='confirmDelete(\"" . htmlspecialchars($r['receipt_no'], ENT_QUOTES) . "\")' 
@@ -836,7 +867,59 @@ if (!$receipts) {
         </div>
     </div>
 
+    <!-- WhatsApp Receipt Modal -->
+    <div id="waReceiptModal" class="modal" style="display:none; position:fixed; inset:0; background:rgba(5,27,52,0.55); z-index:600; align-items:center; justify-content:center; padding:20px;">
+        <div class="modal-content" style="background:var(--card-bg); border:1px solid var(--border); border-top:4px solid #16a34a; border-radius:18px; width:100%; max-width:520px; padding:24px; box-shadow:var(--shadow-lg);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                <h3 style="margin:0; color:var(--navy); font-weight:800; display:flex; align-items:center; gap:8px;">
+                    <i class="fab fa-whatsapp" style="color:#16a34a; font-size:20px;"></i> Send Receipt on WhatsApp
+                </h3>
+                <button type="button" onclick="closeModal('waReceiptModal')" style="border:none; background:none; font-size:18px; color:var(--text-muted); cursor:pointer;">&times;</button>
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+                <div>
+                    <label style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Client WhatsApp Number</label>
+                    <input type="text" id="wa_phone" placeholder="919876543210" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border); font-size:13px; margin-top:4px; box-sizing:border-box;">
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Choose Template</label>
+                    <select id="wa_template" onchange="applyWaTemplate()" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border); font-size:13px; margin-top:4px; background:#fff; box-sizing:border-box;">
+                        <option value="received">Payment Received</option>
+                        <option value="copy">Receipt Copy</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:#f8fafc; border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+                <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:var(--navy); cursor:pointer; margin:0;">
+                    <input type="checkbox" id="wa_attach_pdf" checked onchange="applyWaTemplate()">
+                    Include Receipt Link
+                </label>
+                <a id="wa_pdf_preview" href="#" target="_blank" style="font-size:12px; font-weight:700; color:#e11d48; text-decoration:none;">
+                    <i class="fas fa-file-invoice"></i> Open Receipt
+                </a>
+            </div>
+
+            <div style="margin-bottom:14px;">
+                <label style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Message</label>
+                <textarea id="wa_message" rows="7" style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--border); font-family:inherit; font-size:12.5px; line-height:1.5; margin-top:4px; box-sizing:border-box;"></textarea>
+            </div>
+
+            <div style="display:flex; gap:10px;">
+                <button type="button" onclick="sendReceiptWhatsApp()" style="flex:1; padding:11px 16px; border:none; border-radius:10px; background:#16a34a; color:#fff; font-weight:700; font-size:13px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px;">
+                    <i class="fab fa-whatsapp"></i> Send to WhatsApp
+                </button>
+                <button type="button" onclick="closeModal('waReceiptModal')" style="padding:11px 16px; border:1px solid var(--border); border-radius:10px; background:#f8fafc; color:var(--text-main); font-weight:600; font-size:13px; cursor:pointer;">
+                    Cancel
+                </button>
+            </div>
+        </div>
+    </div>
+
     <script>
+        let currentWaReceipt = null;
+
         // Live Clock
         function updateClock() {
             const now = new Date();
@@ -878,6 +961,72 @@ if (!$receipts) {
             allChevrons.forEach((c) => {
                 if (c.id !== chevronId) c.classList.remove('rotate-chevron');
             });
+        }
+
+        function openWhatsAppModal(el) {
+            const raw = el.getAttribute('data-wa');
+            if (!raw) return;
+            currentWaReceipt = JSON.parse(raw);
+
+            document.getElementById('wa_phone').value = currentWaReceipt.phone || '';
+            document.getElementById('wa_template').value = 'received';
+            document.getElementById('wa_attach_pdf').checked = true;
+            document.getElementById('wa_pdf_preview').href = currentWaReceipt.pdf_url || '#';
+            applyWaTemplate();
+
+            document.getElementById('waReceiptModal').style.display = 'flex';
+        }
+
+        function applyWaTemplate() {
+            if (!currentWaReceipt) return;
+            const tpl = document.getElementById('wa_template').value;
+            const includePdf = document.getElementById('wa_attach_pdf').checked;
+            const recipient = currentWaReceipt.owner_name || currentWaReceipt.company_name || 'Client';
+            const receiptNo = currentWaReceipt.receipt_no || '';
+            const invNo = currentWaReceipt.invoice_no || '';
+            const company = currentWaReceipt.company_name || '';
+            const amount = currentWaReceipt.amount_paid || '0.00';
+            const method = currentWaReceipt.method || '';
+            const datePaid = currentWaReceipt.date_paid || '';
+
+            let msg = '';
+            if (tpl === 'copy') {
+                msg = `Dear ${recipient},\n\nHere is your payment receipt copy for ${company}:\nReceipt #: ${receiptNo}\nInvoice #: #${invNo}\nDate Paid: ${datePaid}\nAmount Paid: ₹${amount}\nPayment Method: ${method}\n\nRegards,\nKarunesh Kumar & Associates`;
+            } else {
+                msg = `Dear ${recipient},\n\nThank you. We have received your payment for ${company}:\nReceipt #: ${receiptNo}\nInvoice #: #${invNo}\nDate Paid: ${datePaid}\nAmount Paid: ₹${amount}\nPayment Method: ${method}\n\nRegards,\nKarunesh Kumar & Associates`;
+            }
+
+            if (includePdf && currentWaReceipt.pdf_url) {
+                msg += `\n\nReceipt Link: ${currentWaReceipt.pdf_url}`;
+            }
+
+            document.getElementById('wa_message').value = msg;
+        }
+
+        function sendReceiptWhatsApp() {
+            const rawPhone = document.getElementById('wa_phone').value || '';
+            let digits = rawPhone.replace(/[^0-9]/g, '');
+            if (digits.length === 10) {
+                digits = '91' + digits;
+            }
+            if (!digits) {
+                alert('Please enter a valid client WhatsApp number.');
+                return;
+            }
+
+            const text = document.getElementById('wa_message').value || '';
+            const waUrl = `https://wa.me/${encodeURIComponent(digits)}?text=${encodeURIComponent(text)}`;
+            window.open(waUrl, '_blank', 'noopener,noreferrer');
+        }
+
+        function closeModal(id) {
+            document.getElementById(id).style.display = 'none';
+        }
+
+        window.onclick = function(event) {
+            if (event.target.classList && event.target.classList.contains('modal')) {
+                event.target.style.display = 'none';
+            }
         }
 
         function confirmDelete(receiptNo) {
