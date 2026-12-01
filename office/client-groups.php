@@ -648,6 +648,7 @@ $selected_group = isset($_GET['group_id']) ? intval($_GET['group_id']) : 0;
             </a>
             <div class="dropdown-content" id="reportsMenu">
                 <a href="dsc-register.php">DSC Register</a>
+                 <a href="daily-work-report.php">Daily Work Report</a>
                 <a href="service-report.php">Service Report</a>
                 <a href="revenue-analytics.php">Revenue Analytics</a>
                 <a href="Client-Revenue.php">Client Revenue</a>

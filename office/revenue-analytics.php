@@ -650,6 +650,7 @@ $table_res = $conn->query($table_query);
             </a>
             <div class="dropdown-content show-menu" id="reportsMenu">
                 <a href="dsc-register.php">DSC Register</a>
+                 <a href="daily-work-report.php">Daily Work Report</a>
                 <a href="service-report.php">Service Report</a>
                 <a href="revenue-analytics.php" class="active">Revenue Analytics</a>
                 <a href="Client-Revenue.php">Client Revenue</a>

@@ -916,6 +916,7 @@ $total_res = $conn->query("SELECT
             </a>
             <div class="dropdown-content show-menu" id="reportsMenu">
                 <a href="dsc-register.php" class="active">DSC Register</a>
+                 <a href="daily-work-report.php">Daily Work Report</a>
                 <a href="service-report.php">Service Report</a>
                 <a href="revenue-analytics.php">Revenue Analytics</a>
                 <a href="Client-Revenue.php">Client Revenue</a>
