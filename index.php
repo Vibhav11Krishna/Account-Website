@@ -3969,441 +3969,440 @@ if (isset($_POST['apply'])) {
 
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 
-  <div id="kk-chatbot">
-    <div id="kk-window" class="kk-hidden">
-      <div class="kk-header">
-        <div class="kk-brand">
-          <div class="ai-neural-status">
-            <div class="inner-dot"></div>
-            <div class="outer-pulse"></div>
-          </div>
-          <div>
-            <strong>KK & Associates</strong>
-            <small>Neural AI Active</small>
-          </div>
+ <div id="kk-chatbot">
+  <div id="kk-window" class="kk-hidden">
+    <div class="kk-header">
+      <div class="kk-brand">
+        <div class="ai-neural-status">
+          <div class="inner-dot"></div>
+          <div class="outer-pulse"></div>
         </div>
-        <button onclick="toggleChat()" class="close-btn">✕</button>
+        <div>
+          <strong>KK &amp; Associates</strong>
+          <small>Neural AI Active</small>
+        </div>
       </div>
-
-      <div id="kk-chat-logs">
-        <div class="msg bot">Welcome. I am the intelligence system for Karunesh Kumar & Associates. How may I assist with your financial queries?</div>
-      </div>
-
-      <div id="typing-indicator" class="kk-hidden">
-        <span></span><span></span><span></span>
-      </div>
-
-      <div class="kk-input-area">
-        <input type="text" id="kk-user-input" placeholder="Ask about GST, Tax, or Filing..." onkeypress="if(event.key==='Enter') sendMessage()">
-        <button onclick="sendMessage()" class="send-trigger">
-          <svg viewBox="0 0 24 24">
-            <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-          </svg>
-        </button>
-      </div>
+      <button type="button" onclick="toggleChat()" class="close-btn" aria-label="Close chat">✕</button>
     </div>
 
-    <button id="kk-fab" onclick="toggleChat()">
-      <div class="fab-rings"></div>
-      <div class="fab-rings delay"></div>
-      <div class="fab-core">
-        <svg viewBox="0 0 24 24" class="neural-svg">
-          <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" stroke="currentColor" stroke-width="1.5" fill="none" />
-          <circle cx="12" cy="12" r="3" fill="currentColor" />
-          <path d="M12 2v4m0 12v4M2 12h4m12 0h4m-15.4-6.4l2.8 2.8m9.2 9.2l2.8 2.8m-12-12l2.8-2.8m9.2 9.2l2.8-2.8" stroke="currentColor" stroke-width="1.5" />
+    <div id="kk-chat-logs">
+      <div class="msg bot">Welcome. I am the intelligence system for Karunesh Kumar &amp; Associates. How may I assist with your financial queries?</div>
+    </div>
+
+    <div id="typing-indicator" class="kk-hidden">
+      <span></span><span></span><span></span>
+    </div>
+
+    <div class="kk-input-area">
+      <input type="text" id="kk-user-input" placeholder="Ask about GST, Tax, or Filing..." onkeydown="if(event.key==='Enter') sendMessage()">
+      <button type="button" onclick="sendMessage()" class="send-trigger" aria-label="Send message">
+        <svg viewBox="0 0 24 24">
+          <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
         </svg>
-      </div>
-    </button>
+      </button>
+    </div>
   </div>
 
-  <style>
-    :root {
-      --deep-navy: #051937;
-      --royal-blue: #0b3c74;
-      --electric-orange: #ff8c00;
-      --soft-white: #ffffff;
-      --bot-bg: #f4f7fa;
-    }
+  <button type="button" id="kk-fab" onclick="toggleChat()" aria-label="Open chat">
+    <div class="fab-rings"></div>
+    <div class="fab-rings delay"></div>
+    <div class="fab-core">
+      <svg viewBox="0 0 24 24" class="neural-svg">
+        <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" stroke="currentColor" stroke-width="1.5" fill="none" />
+        <circle cx="12" cy="12" r="3" fill="currentColor" />
+        <path d="M12 2v4m0 12v4M2 12h4m12 0h4m-15.4-6.4l2.8 2.8m9.2 9.2l2.8 2.8m-12-12l2.8-2.8m9.2 9.2l2.8-2.8" stroke="currentColor" stroke-width="1.5" />
+      </svg>
+    </div>
+  </button>
+</div>
 
-    /* --- Desktop Default (Your existing code adjusted) --- */
+<style>
+  :root {
+    --deep-navy: #051937;
+    --royal-blue: #0b3c74;
+    --electric-orange: #ff8c00;
+    --soft-white: #ffffff;
+    --bot-bg: #f4f7fa;
+  }
+
+  #kk-chatbot {
+    position: fixed;
+    bottom: 40px;
+    right: 30px;
+    z-index: 9999;
+    font-family: 'Plus Jakarta Sans', sans-serif;
+  }
+
+  @media (max-width: 600px) {
     #kk-chatbot {
-      position: fixed;
-      bottom: 40px;
-      right: 30px;
-      z-index: 9999;
-      font-family: 'Plus Jakarta Sans', sans-serif;
+      bottom: 90px;
+      right: 20px;
     }
 
-    /* --- MOBILE VERSION FIXES --- */
-    @media (max-width: 600px) {
-      #kk-chatbot {
-        /* Moves the floating button up to avoid browser toolbars/home bars */
-        bottom: 90px;
-        right: 20px;
-      }
-
-      #kk-window {
-        /* Makes the window wider for better mobile reading */
-        width: calc(100vw - 40px);
-        max-height: 70vh;
-        /* Keeps it from covering the whole screen */
-        bottom: 75px;
-        right: 0;
-      }
-
-      .msg {
-        max-width: 90%;
-        /* Let bubbles fill more width on narrow screens */
-        font-size: 15px;
-        /* Slightly larger text for mobile readability */
-      }
-    }
-
-    /* --- IPHONE & MODERN ANDROID "HOME BAR" FIX --- */
-    @supports (padding-bottom: env(safe-area-inset-bottom)) {
-      #kk-chatbot {
-        /* Adds extra space only on devices with the "notch" or home swipe bar */
-        margin-bottom: env(safe-area-inset-bottom);
-      }
-    }
-
-    /* --- FAB AI ICON --- */
-    #kk-fab {
-      width: 65px;
-      height: 65px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, var(--deep-navy), var(--royal-blue));
-      border: none;
-      cursor: pointer;
-      position: relative;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 10px 30px rgba(5, 25, 55, 0.4);
-    }
-
-    .fab-core {
-      z-index: 5;
-      color: white;
-      transition: 0.3s;
-    }
-
-    .neural-svg {
-      width: 32px;
-      height: 32px;
-      filter: drop-shadow(0 0 5px rgba(255, 140, 0, 0.5));
-    }
-
-    .fab-rings {
-      position: absolute;
-      width: 100%;
-      height: 100%;
-      border-radius: 50%;
-      background: var(--electric-orange);
-      opacity: 0.4;
-      animation: neural-pulse 2.5s infinite ease-out;
-      z-index: 1;
-    }
-
-    .fab-rings.delay {
-      animation-delay: 1.25s;
-    }
-
-    /* --- CHAT WINDOW --- */
     #kk-window {
-      width: 380px;
-      height: 500px;
-      background: rgba(255, 255, 255, 0.95);
-      backdrop-filter: blur(20px);
-      border: 1px solid rgba(255, 255, 255, 0.5);
-      border-radius: 24px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      transition: all 0.5s cubic-bezier(0.19, 1, 0.22, 1);
-      transform-origin: bottom right;
-      position: absolute;
-      bottom: 85px;
+      width: calc(100vw - 40px);
+      max-height: 70vh;
+      bottom: 75px;
       right: 0;
     }
 
-    #kk-window.kk-hidden {
-      transform: scale(0.8) translateY(40px);
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    /* Header */
-    .kk-header {
-      background: linear-gradient(to right, var(--deep-navy), var(--royal-blue));
-      color: white;
-      padding: 22px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    .kk-brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    /* 1. The Parent Container (Crucial for alignment) */
-    .ai-neural-status {
-      position: relative;
-      width: 12px;
-      height: 12px;
-      display: flex;
-      /* Use flexbox */
-      align-items: center;
-      /* Center vertically */
-      justify-content: center;
-      /* Center horizontally */
-    }
-
-    /* 2. The Static Inner Dot */
-    .inner-dot {
-      width: 8px;
-      /* Slightly smaller for better pulse gap */
-      height: 8px;
-      background: #00ff88;
-      border-radius: 50%;
-      box-shadow: 0 0 8px #00ff88;
-      z-index: 2;
-      /* Keep it on top */
-    }
-
-    /* 3. The Pulsing Outer Ring */
-    .outer-pulse {
-      position: absolute;
-      /* Stay relative to parent center */
-      width: 100%;
-      height: 100%;
-      border: 1.5px solid #00ff88;
-      border-radius: 50%;
-      animation: status-pulse 2s infinite ease-out;
-      pointer-events: none;
-      /* Ignore clicks */
-    }
-
-    /* 4. The Corrected Animation (Adding scale) */
-    @keyframes status-pulse {
-      0% {
-        transform: scale(1);
-        opacity: 1;
-      }
-
-      100% {
-        transform: scale(3.5);
-        /* Grows from the center */
-        opacity: 0;
-      }
-    }
-
-    .close-btn {
-      background: rgba(255, 255, 255, 0.1);
-      border: none;
-      color: white;
-      width: 30px;
-      height: 30px;
-      border-radius: 50%;
-      cursor: pointer;
-    }
-
-    /* Messages */
-    #kk-chat-logs {
-      flex: 1;
-      padding: 25px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 15px;
-      background: #fff;
-    }
-
     .msg {
-      padding: 14px 18px;
-      border-radius: 18px;
-      font-size: 14px;
-      max-width: 82%;
-      line-height: 1.6;
-      animation: slideIn 0.4s ease-out;
-    }
-
-    .user {
-      align-self: flex-end;
-      background: var(--royal-blue);
-      color: white;
-      border-bottom-right-radius: 4px;
-      box-shadow: 0 4px 12px rgba(11, 60, 116, 0.2);
-    }
-
-    .bot {
-      align-self: flex-start;
-      background: var(--bot-bg);
-      color: #2c3e50;
-      border-bottom-left-radius: 4px;
-      border: 1px solid #eef2f7;
-    }
-
-    /* Input */
-    .kk-input-area {
-      padding: 18px;
-      background: #fff;
-      border-top: 1px solid #f0f0f0;
-      display: flex;
-      gap: 12px;
-      align-items: center;
-    }
-
-    #kk-user-input {
-      flex: 1;
-      border: none;
-      padding: 10px;
-      outline: none;
+      max-width: 90%;
       font-size: 15px;
-      color: var(--deep-navy);
+    }
+  }
+
+  @supports (padding-bottom: env(safe-area-inset-bottom)) {
+    #kk-chatbot {
+      margin-bottom: env(safe-area-inset-bottom);
+    }
+  }
+
+  #kk-fab {
+    width: 65px;
+    height: 65px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--deep-navy), var(--royal-blue));
+    border: none;
+    cursor: pointer;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 10px 30px rgba(5, 25, 55, 0.4);
+  }
+
+  .fab-core {
+    z-index: 5;
+    color: white;
+    transition: 0.3s;
+  }
+
+  .neural-svg {
+    width: 32px;
+    height: 32px;
+    filter: drop-shadow(0 0 5px rgba(255, 140, 0, 0.5));
+  }
+
+  .fab-rings {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--electric-orange);
+    opacity: 0.4;
+    animation: neural-pulse 2.5s infinite ease-out;
+    z-index: 1;
+  }
+
+  .fab-rings.delay {
+    animation-delay: 1.25s;
+  }
+
+  #kk-window {
+    width: 380px;
+    height: 500px;
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    border-radius: 24px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: all 0.5s cubic-bezier(0.19, 1, 0.22, 1);
+    transform-origin: bottom right;
+    position: absolute;
+    bottom: 85px;
+    right: 0;
+  }
+
+  #kk-window.kk-hidden {
+    transform: scale(0.8) translateY(40px);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .kk-header {
+    background: linear-gradient(to right, var(--deep-navy), var(--royal-blue));
+    color: white;
+    padding: 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .kk-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .ai-neural-status {
+    position: relative;
+    width: 12px;
+    height: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .inner-dot {
+    width: 8px;
+    height: 8px;
+    background: #00ff88;
+    border-radius: 50%;
+    box-shadow: 0 0 8px #00ff88;
+    z-index: 2;
+  }
+
+  .outer-pulse {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border: 1.5px solid #00ff88;
+    border-radius: 50%;
+    animation: status-pulse 2s infinite ease-out;
+    pointer-events: none;
+  }
+
+  .close-btn {
+    background: rgba(255, 255, 255, 0.1);
+    border: none;
+    color: white;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+
+  #kk-chat-logs {
+    flex: 1;
+    padding: 25px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    background: #fff;
+  }
+
+  .msg {
+    padding: 14px 18px;
+    border-radius: 18px;
+    font-size: 14px;
+    max-width: 82%;
+    line-height: 1.6;
+    animation: slideIn 0.4s ease-out;
+  }
+
+  .user {
+    align-self: flex-end;
+    background: var(--royal-blue);
+    color: white;
+    border-bottom-right-radius: 4px;
+    box-shadow: 0 4px 12px rgba(11, 60, 116, 0.2);
+  }
+
+  .bot {
+    align-self: flex-start;
+    background: var(--bot-bg);
+    color: #2c3e50;
+    border-bottom-left-radius: 4px;
+    border: 1px solid #eef2f7;
+  }
+
+  .kk-input-area {
+    padding: 18px;
+    background: #fff;
+    border-top: 1px solid #f0f0f0;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  #kk-user-input {
+    flex: 1;
+    border: none;
+    padding: 10px;
+    outline: none;
+    font-size: 15px;
+    color: var(--deep-navy);
+  }
+
+  .send-trigger {
+    background: var(--electric-orange);
+    color: white;
+    border: none;
+    width: 45px;
+    height: 45px;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: 0.3s;
+    box-shadow: 0 4px 15px rgba(255, 140, 0, 0.3);
+  }
+
+  .send-trigger:hover {
+    transform: scale(1.1) rotate(-10deg);
+    background: #e67e00;
+  }
+
+  .send-trigger svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+  }
+
+  #typing-indicator {
+    padding: 10px 25px;
+    display: flex;
+    gap: 5px;
+  }
+
+  #typing-indicator span {
+    width: 7px;
+    height: 7px;
+    background: var(--electric-orange);
+    border-radius: 50%;
+    animation: bounce 1.4s infinite;
+    opacity: 0.6;
+  }
+
+  @keyframes neural-pulse {
+    0% {
+      transform: scale(1);
+      opacity: 0.4;
     }
 
-    .send-trigger {
-      background: var(--electric-orange);
-      color: white;
-      border: none;
-      width: 45px;
-      height: 45px;
-      border-radius: 50%;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: 0.3s;
-      box-shadow: 0 4px 15px rgba(255, 140, 0, 0.3);
+    100% {
+      transform: scale(2.2);
+      opacity: 0;
+    }
+  }
+
+  @keyframes status-pulse {
+    0% {
+      transform: scale(1);
+      opacity: 1;
     }
 
-    .send-trigger:hover {
-      transform: scale(1.1) rotate(-10deg);
-      background: #e67e00;
+    100% {
+      transform: scale(3.5);
+      opacity: 0;
+    }
+  }
+
+  @keyframes slideIn {
+    from {
+      opacity: 0;
+      transform: translateY(15px);
     }
 
-    .send-trigger svg {
-      width: 20px;
-      height: 20px;
-      fill: currentColor;
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes bounce {
+    0%, 80%, 100% {
+      transform: translateY(0);
     }
 
-    /* Typing */
-    #typing-indicator {
-      padding: 10px 25px;
-      display: flex;
-      gap: 5px;
+    40% {
+      transform: translateY(-8px);
     }
+  }
 
-    #typing-indicator span {
-      width: 7px;
-      height: 7px;
-      background: var(--electric-orange);
-      border-radius: 50%;
-      animation: bounce 1.4s infinite;
-      opacity: 0.6;
-    }
+  .kk-hidden {
+    display: none !important;
+  }
+</style>
 
-    /* Animations */
-    @keyframes neural-pulse {
-      0% {
-        transform: scale(1);
-        opacity: 0.4;
-      }
+<script>
+  const KK_PROXY_URL = './chat_proxy.php';
+  let isSending = false;
 
-      100% {
-        transform: scale(2.2);
-        opacity: 0;
-      }
-    }
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
-    @keyframes status-pulse {
-      0% {
-        transform: scale(1);
-        opacity: 1;
-      }
+  function appendMessage(role, htmlContent) {
+    const logs = document.getElementById('kk-chat-logs');
+    const div = document.createElement('div');
+    div.className = `msg ${role}`;
+    div.innerHTML = htmlContent;
+    logs.appendChild(div);
+    logs.scrollTop = logs.scrollHeight;
+  }
 
-      100% {
-        transform: scale(3);
-        opacity: 0;
-      }
-    }
+  function toggleChat() {
+    document.getElementById('kk-window').classList.toggle('kk-hidden');
+  }
 
-    @keyframes slideIn {
-      from {
-        opacity: 0;
-        transform: translateY(15px);
-      }
+  async function sendMessage() {
+    if (isSending) return;
 
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
+    const input = document.getElementById('kk-user-input');
+    const logs = document.getElementById('kk-chat-logs');
+    const typing = document.getElementById('typing-indicator');
+    const text = input.value.trim();
+    if (!text) return;
 
-    @keyframes bounce {
+    isSending = true;
+    appendMessage('user', escapeHtml(text));
+    input.value = '';
+    typing.classList.remove('kk-hidden');
+    logs.scrollTop = logs.scrollHeight;
 
-      0%,
-      80%,
-      100% {
-        transform: translateY(0);
-      }
+    try {
+      const response = await fetch(KK_PROXY_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          message: text
+        })
+      });
 
-      40% {
-        transform: translateY(-8px);
-      }
-    }
-
-    .kk-hidden {
-      display: none !important;
-    }
-  </style>
-
-  <script>
-    function toggleChat() {
-      document.getElementById('kk-window').classList.toggle('kk-hidden');
-    }
-
-    async function sendMessage() {
-      const input = document.getElementById('kk-user-input');
-      const logs = document.getElementById('kk-chat-logs');
-      const typing = document.getElementById('typing-indicator');
-      const text = input.value.trim();
-      if (!text) return;
-
-      logs.innerHTML += `<div class="msg user">${text}</div>`;
-      input.value = '';
-      typing.classList.remove('kk-hidden');
-      logs.scrollTop = logs.scrollHeight;
-
+      const rawText = await response.text();
+      let data;
       try {
-        const response = await fetch('chat_proxy.php', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            message: text
-          })
-        });
-        const data = await response.json();
-        typing.classList.add('kk-hidden');
-
-        const reply = data.choices ? data.choices[0].message.content : "System recalibrating. Please retry.";
-        logs.innerHTML += `<div class="msg bot">${reply.replace(/\n/g, '<br>')}</div>`;
-      } catch (e) {
-        typing.classList.add('kk-hidden');
-        logs.innerHTML += `<div class="msg bot">Connection unstable. Check your network.</div>`;
+        data = JSON.parse(rawText);
+      } catch (_) {
+        appendMessage('bot', `Server error (${response.status}): ${escapeHtml(rawText.slice(0, 160) || 'Invalid response')}`);
+        return;
       }
+
+      if (!response.ok || data.error) {
+        const errMsg = data.details || data.error?.message || `HTTP ${response.status}`;
+        appendMessage('bot', escapeHtml(errMsg));
+        return;
+      }
+
+      const reply = data.choices?.[0]?.message?.content;
+      if (reply) {
+        appendMessage('bot', escapeHtml(reply).replace(/\n/g, '<br>'));
+      } else {
+        appendMessage('bot', 'System recalibrating. Please retry.');
+      }
+    } catch (e) {
+      appendMessage('bot', 'Connection unstable. Check your network.');
+    } finally {
+      isSending = false;
+      typing.classList.add('kk-hidden');
       logs.scrollTop = logs.scrollHeight;
     }
-  </script>
-
+  }
+</script>
   <section class="f-resource-section">
     <div class="f-container">
 
