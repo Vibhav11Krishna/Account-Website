@@ -39,9 +39,10 @@ if (isset($conn) && $conn instanceof mysqli) {
     }
 
     $conn->query("CREATE TABLE IF NOT EXISTS `gst_compliance_records` (
-        `id` INT AUTO_INCREMENT PRIMARY KEY,
+        `id` INT(11) NOT NULL AUTO_INCREMENT,
+        `record_code` VARCHAR(32) DEFAULT NULL,
         `compliance_month` VARCHAR(7) NOT NULL,
-        `s_no` INT DEFAULT NULL,
+        `s_no` INT(11) DEFAULT NULL,
         `client_code` VARCHAR(100) DEFAULT NULL,
         `portal_password` VARCHAR(255) DEFAULT NULL,
         `client_name` VARCHAR(255) NOT NULL DEFAULT '',
@@ -61,8 +62,10 @@ if (isset($conn) && $conn instanceof mysqli) {
         `cmp08_status` VARCHAR(100) NOT NULL DEFAULT '',
         `bill_status` VARCHAR(100) NOT NULL DEFAULT '',
         `created_by` VARCHAR(255) DEFAULT NULL,
-        `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`),
+        KEY `idx_record_code` (`record_code`),
         KEY `idx_month` (`compliance_month`),
         KEY `idx_gstin` (`gstin`),
         KEY `idx_client_code` (`client_code`)
@@ -71,11 +74,19 @@ if (isset($conn) && $conn instanceof mysqli) {
 
 $initials = strtoupper(substr(trim((string)$adminName), 0, 1) ?: 'A');
 
-// Selected month across any year (YYYY-MM)
-$selectedMonth = $_GET['month'] ?? ($_POST['compliance_month'] ?? date('Y-m'));
-if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $selectedMonth)) {
-    $selectedMonth = date('Y-m');
+function normalizeComplianceMonth(string $raw): string {
+    $val = trim($raw);
+    if (preg_match('/^(\d{4})-(0[1-9]|1[0-2])$/', $val, $m)) {
+        return $m[1] . '-' . $m[2];
+    }
+    if (preg_match('/^(0?[1-9]|1[0-2])[\s\/-]+(\d{2})$/', $val, $m)) {
+        return '20' . $m[2] . '-' . str_pad($m[1], 2, '0', STR_PAD_LEFT);
+    }
+    return date('Y-m');
 }
+
+// Selected month across any year (YYYY-MM)
+$selectedMonth = normalizeComplianceMonth((string)($_GET['month'] ?? ($_POST['compliance_month'] ?? date('Y-m'))));
 
 function formatMonthLabel(string $ym): string {
     $dt = DateTime::createFromFormat('Y-m', $ym);
@@ -85,6 +96,24 @@ function formatMonthLabel(string $ym): string {
 function normalizeHeader(string $h): string {
     $h = strtolower(trim($h));
     return preg_replace('/[^a-z0-9]+/', '_', $h) ?? '';
+}
+
+function isReturnFiledStatus(string $status): bool {
+    $stVal = strtolower(trim($status));
+    if ($stVal === '') {
+        return false;
+    }
+    if (
+        str_contains($stVal, 'not') ||
+        str_contains($stVal, 'pending') ||
+        str_contains($stVal, 'unfiled') ||
+        $stVal === 'na' ||
+        $stVal === 'n/a' ||
+        $stVal === 'no'
+    ) {
+        return false;
+    }
+    return true;
 }
 
 $flashSuccess = '';
@@ -151,7 +180,7 @@ if (isset($_GET['download_compliance']) && $_GET['download_compliance'] === '1')
 
 // Add Row Manually (All columns optional)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_manual_row']) && isset($conn) && $conn instanceof mysqli) {
-    $mMonth     = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string)($_POST['compliance_month'] ?? '')) ? (string)$_POST['compliance_month'] : $selectedMonth;
+    $mMonth     = normalizeComplianceMonth((string)($_POST['compliance_month'] ?? $selectedMonth));
     $sNo        = ($_POST['s_no'] ?? '') !== '' ? (int)$_POST['s_no'] : null;
     $clientCode = trim((string)($_POST['client_code'] ?? ''));
     $pass1      = trim((string)($_POST['portal_password'] ?? ''));
@@ -208,7 +237,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_manual_row']) && 
 
 // Import CSV File into Selected Month
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_sheet']) && isset($conn) && $conn instanceof mysqli) {
-    $impMonth = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string)($_POST['compliance_month'] ?? '')) ? (string)$_POST['compliance_month'] : $selectedMonth;
+    $impMonth = normalizeComplianceMonth((string)($_POST['compliance_month'] ?? $selectedMonth));
     $selectedMonth = $impMonth;
 
     if (!isset($_FILES['sheet_file']) || ($_FILES['sheet_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
@@ -434,11 +463,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_row']) && isse
 
 // Clear All Rows for Selected Month
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['clear_month_rows']) && isset($conn) && $conn instanceof mysqli) {
-    $clrMonth = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string)($_POST['compliance_month'] ?? '')) ? (string)$_POST['compliance_month'] : $selectedMonth;
+    $clrMonth = normalizeComplianceMonth((string)($_POST['compliance_month'] ?? $selectedMonth));
     $stmtClr = $conn->prepare("DELETE FROM `gst_compliance_records` WHERE `compliance_month` = ?");
     if ($stmtClr) {
         $stmtClr->bind_param("s", $clrMonth);
         if ($stmtClr->execute()) {
+            $selectedMonth = $clrMonth;
             $flashSuccess = "Cleared all rows for " . htmlspecialchars(formatMonthLabel($clrMonth)) . ".";
         } else {
             $flashError = "Could not clear month rows: " . htmlspecialchars($stmtClr->error);
@@ -495,11 +525,17 @@ if (isset($conn) && $conn instanceof mysqli) {
                     $dbCounts['monthly']++;
                 }
 
-                foreach (['gstr3b', 'gstr1', 'tds', 'cmp08'] as $retKey) {
-                    $stVal = strtolower(trim((string)($row[$retKey . '_status'] ?? '')));
-                    if ($stVal !== '' && !str_contains($stVal, 'not') && !str_contains($stVal, 'pending') && !str_contains($stVal, 'unfiled') && $stVal !== 'na' && $stVal !== 'n/a') {
-                        $dbCounts[$retKey . '_filed']++;
-                    }
+                if (isReturnFiledStatus((string)($row['gstr3b_status'] ?? ''))) {
+                    $dbCounts['gstr3b_filed']++;
+                }
+                if (isReturnFiledStatus((string)($row['gstr1_status'] ?? ''))) {
+                    $dbCounts['gstr1_filed']++;
+                }
+                if (isReturnFiledStatus((string)($row['tds_status'] ?? ''))) {
+                    $dbCounts['tds_filed']++;
+                }
+                if (isReturnFiledStatus((string)($row['cmp08_status'] ?? ''))) {
+                    $dbCounts['cmp08_filed']++;
                 }
             }
         }
@@ -520,6 +556,44 @@ $reportSummary = [
     ],
     'source_label' => 'Database (' . formatMonthLabel($selectedMonth) . ')'
 ];
+
+// Prepare lightweight payload for client return status modal inspection
+$clientModalPayload = [];
+foreach ($records as $r) {
+    $g3bVal = (string)($r['gstr3b_status'] ?? '');
+    $g1Val  = (string)($r['gstr1_status'] ?? '');
+    $tdsVal = (string)($r['tds_status'] ?? '');
+    $cmpVal = (string)($r['cmp08_status'] ?? '');
+
+    $clientModalPayload[] = [
+        'id'              => (int)($r['id'] ?? 0),
+        's_no'            => (string)($r['s_no'] ?? ''),
+        'client_code'     => (string)($r['client_code'] ?? ''),
+        'portal_password' => (string)($r['portal_password'] ?? ''),
+        'client_name'     => (string)($r['client_name'] ?? ''),
+        'trade_name'      => (string)($r['trade_name'] ?? ''),
+        'email_id'        => (string)($r['email_id'] ?? ''),
+        'mobile_no'       => (string)($r['mobile_no'] ?? ''),
+        'gstin'           => (string)($r['gstin'] ?? ''),
+        'd_type'          => (string)($r['d_type'] ?? ''),
+        'r_type'          => (string)($r['r_type'] ?? ''),
+        'app_14a'         => (string)($r['app_14a'] ?? ''),
+        'portal_id_2'     => (string)($r['portal_id_2'] ?? ''),
+        'password_2'      => (string)($r['password_2'] ?? ''),
+        'otp_mail'        => (string)($r['otp_mail'] ?? ''),
+        'gstr3b_status'   => $g3bVal,
+        'gstr1_status'    => $g1Val,
+        'tds_status'      => $tdsVal,
+        'cmp08_status'    => $cmpVal,
+        'bill_status'     => (string)($r['bill_status'] ?? ''),
+        'filed_map'       => [
+            'GSTR3B' => isReturnFiledStatus($g3bVal),
+            'GSTR1'  => isReturnFiledStatus($g1Val),
+            'TDS'    => isReturnFiledStatus($tdsVal),
+            'CMP08'  => isReturnFiledStatus($cmpVal),
+        ]
+    ];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -860,11 +934,60 @@ $reportSummary = [
         .stat h2 { margin: 0; font-size: 22px; color: var(--text-main); font-weight: 800; }
 
         /* Reports & Charts Block */
+        .return-trigger-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            margin-top: 14px;
+        }
+
+        .return-chip-btn {
+            border: 1.5px solid var(--border);
+            background: #ffffff;
+            color: var(--navy);
+            border-radius: 10px;
+            padding: 8px 13px;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            transition: all 0.2s;
+        }
+
+        .return-chip-btn:hover {
+            border-color: var(--orange);
+            background: #fffaf3;
+        }
+
+        .return-chip-btn .badge-not-filed {
+            background: var(--danger-bg);
+            color: #b91c1c;
+            border: 1px solid #fecaca;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 800;
+        }
+
+        .return-chip-btn .badge-filed {
+            background: var(--success-bg);
+            color: #065f46;
+            border: 1px solid #a7f3d0;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 800;
+        }
+
         .report-grid {
             display: grid;
             grid-template-columns: 1.15fr 0.85fr;
             gap: 20px;
-            margin-top: 14px;
+            margin-top: 16px;
         }
 
         .chart-card {
@@ -931,6 +1054,51 @@ $reportSummary = [
         }
 
         .summary-table tbody tr:last-child td { border-bottom: none; }
+
+        .cell-click-btn {
+            border: none;
+            background: transparent;
+            padding: 3px 8px;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            transition: all 0.15s;
+        }
+
+        .cell-click-btn.filed-btn {
+            background: var(--success-bg);
+            color: #065f46;
+            border: 1px solid #a7f3d0;
+        }
+
+        .cell-click-btn.filed-btn:hover {
+            background: #d1fae5;
+        }
+
+        .cell-click-btn.not-filed-btn {
+            background: var(--danger-bg);
+            color: #b91c1c;
+            border: 1px solid #fecaca;
+        }
+
+        .cell-click-btn.not-filed-btn:hover {
+            background: #fee2e2;
+        }
+
+        .cell-click-btn.neutral-btn {
+            background: #f1f5f9;
+            color: var(--navy);
+            border: 1px solid var(--border);
+        }
+
+        .cell-click-btn.neutral-btn:hover {
+            background: #e2e8f0;
+        }
 
         .services-wrapper {
             background: #f8fafc;
@@ -1057,7 +1225,7 @@ $reportSummary = [
             font-weight: 600;
         }
 
-        /* Edit Modal */
+        /* Modals */
         .modal-overlay {
             display: none;
             position: fixed;
@@ -1084,6 +1252,10 @@ $reportSummary = [
             box-shadow: var(--shadow-lg);
         }
 
+        .modal-card.modal-wide {
+            max-width: 1080px;
+        }
+
         .modal-header {
             display: flex;
             justify-content: space-between;
@@ -1091,6 +1263,7 @@ $reportSummary = [
             margin-bottom: 18px;
             padding-bottom: 12px;
             border-bottom: 1px solid var(--border);
+            gap: 12px;
         }
 
         .modal-header h3 { margin: 0; color: var(--navy); font-size: 17px; font-weight: 800; }
@@ -1104,9 +1277,70 @@ $reportSummary = [
             cursor: pointer;
             color: var(--text-muted);
             font-size: 14px;
+            flex-shrink: 0;
         }
 
         .close-modal-btn:hover { background: var(--danger-bg); color: var(--danger); }
+
+        .modal-filter-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 14px;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .modal-table-wrap {
+            overflow-x: auto;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+        }
+
+        .modal-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+        }
+
+        .modal-table th {
+            background: var(--navy);
+            color: #ffffff;
+            padding: 10px;
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        .modal-table td {
+            background: #ffffff !important;
+            color: var(--text-main);
+            padding: 9px 10px;
+            border-bottom: 1px solid var(--border);
+            border-right: 1px solid var(--border);
+            white-space: nowrap;
+        }
+
+        .pill-unfiled {
+            background: var(--danger-bg);
+            color: #b91c1c;
+            border: 1px solid #fecaca;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            display: inline-block;
+        }
+
+        .pill-filed {
+            background: var(--success-bg);
+            color: #065f46;
+            border: 1px solid #a7f3d0;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            display: inline-block;
+        }
 
         @media (max-width: 1200px) {
             .stat-grid { grid-template-columns: repeat(2, 1fr); }
@@ -1187,7 +1421,8 @@ $reportSummary = [
 
         <div class="sidebar-nav-title" style="margin-top:15px;">Management</div>
         <a href="assign-work.php"><i class="fas fa-tasks"></i> Assign Work</a>
-        <a href="gst-compliance.php" class="active"><i class="fas fa-file-invoice-dollar"></i> GST Compliance</a>
+
+        
 
         <div class="dropdown-container">
             <a href="javascript:void(0)" class="dropdown-btn" onclick="toggleMenu('clientMenu', 'clientChev')">
@@ -1203,6 +1438,7 @@ $reportSummary = [
         </div>
 
         <a href="manage-employees.php"><i class="fas fa-user-tie"></i> Manage Employees</a>
+        <a href="gst-compliance.php" class="active"><i class="fas fa-file-invoice-dollar"></i> GST Compliance</a>
         <a href="all-messages.php"><i class="fas fa-inbox"></i> Web Inbox</a>
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
@@ -1274,9 +1510,24 @@ $reportSummary = [
                 <div class="header-flex">
                     <div>
                         <h2 style="margin:0; color:var(--navy); font-weight:800;">Compliance Reports &amp; Filing Charts</h2>
-                        <p style="margin:4px 0 0; color:var(--text-muted); font-size:13px;">Return-wise filing breakdown across GSTR3B, GSTR1, TDS, and CMP08.</p>
+                        <p style="margin:4px 0 0; color:var(--text-muted); font-size:13px;">Click any return button, count, or chart bar to view Not Filed or Filed clients in a modal.</p>
                     </div>
                     <span class="period-pill-badge"><?php echo htmlspecialchars($reportSummary['source_label']); ?></span>
+                </div>
+
+                <!-- Quick Clickable Return Buttons -->
+                <div class="return-trigger-bar">
+                    <?php foreach (['GSTR3B', 'GSTR1', 'TDS', 'CMP08'] as $retCode):
+                        $filedCnt = (int)$reportSummary['returns'][$retCode]['filed'];
+                        $notFiledCnt = (int)$reportSummary['returns'][$retCode]['not_filed'];
+                    ?>
+                        <button type="button" class="return-chip-btn" onclick="openReturnStatusModal('<?php echo $retCode; ?>', 'not_filed')">
+                            <i class="fas fa-file-signature" style="color:var(--orange);"></i>
+                            <span><?php echo $retCode; ?></span>
+                            <span class="badge-not-filed">Not Filed: <?php echo $notFiledCnt; ?></span>
+                            <span class="badge-filed">Filed: <?php echo $filedCnt; ?></span>
+                        </button>
+                    <?php endforeach; ?>
                 </div>
 
                 <div class="summary-table-wrap">
@@ -1297,28 +1548,39 @@ $reportSummary = [
                                 <td>Total</td>
                                 <td><?php echo (int)$reportSummary['total']; ?></td>
                                 <td>No. of Filing</td>
-                                <td><?php echo (int)$reportSummary['returns']['GSTR3B']['filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['GSTR1']['filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['TDS']['filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['CMP08']['filed']; ?></td>
+                                <?php foreach (['GSTR3B', 'GSTR1', 'TDS', 'CMP08'] as $retCode): ?>
+                                    <td>
+                                        <button type="button" class="cell-click-btn filed-btn" onclick="openReturnStatusModal('<?php echo $retCode; ?>', 'filed')" title="View <?php echo $retCode; ?> Filed Clients">
+                                            <?php echo (int)$reportSummary['returns'][$retCode]['filed']; ?>
+                                        </button>
+                                    </td>
+                                <?php endforeach; ?>
                             </tr>
                             <tr>
                                 <td>Monthly</td>
                                 <td><?php echo (int)$reportSummary['monthly']; ?></td>
                                 <td>Not Filed</td>
-                                <td><?php echo (int)$reportSummary['returns']['GSTR3B']['not_filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['GSTR1']['not_filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['TDS']['not_filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['CMP08']['not_filed']; ?></td>
+                                <?php foreach (['GSTR3B', 'GSTR1', 'TDS', 'CMP08'] as $retCode): ?>
+                                    <td>
+                                        <button type="button" class="cell-click-btn not-filed-btn" onclick="openReturnStatusModal('<?php echo $retCode; ?>', 'not_filed')" title="View <?php echo $retCode; ?> Not Filed Clients">
+                                            <?php echo (int)$reportSummary['returns'][$retCode]['not_filed']; ?>
+                                        </button>
+                                    </td>
+                                <?php endforeach; ?>
                             </tr>
                             <tr>
                                 <td>QRMP</td>
                                 <td><?php echo (int)$reportSummary['qrmp']; ?></td>
-                                <td>Coverage</td>
-                                <td><?php echo (int)$reportSummary['returns']['GSTR3B']['filed'] + (int)$reportSummary['returns']['GSTR3B']['not_filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['GSTR1']['filed'] + (int)$reportSummary['returns']['GSTR1']['not_filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['TDS']['filed'] + (int)$reportSummary['returns']['TDS']['not_filed']; ?></td>
-                                <td><?php echo (int)$reportSummary['returns']['CMP08']['filed'] + (int)$reportSummary['returns']['CMP08']['not_filed']; ?></td>
+                                <td>All Clients</td>
+                                <?php foreach (['GSTR3B', 'GSTR1', 'TDS', 'CMP08'] as $retCode):
+                                    $covCnt = (int)$reportSummary['returns'][$retCode]['filed'] + (int)$reportSummary['returns'][$retCode]['not_filed'];
+                                ?>
+                                    <td>
+                                        <button type="button" class="cell-click-btn neutral-btn" onclick="openReturnStatusModal('<?php echo $retCode; ?>', 'all')" title="View All Clients for <?php echo $retCode; ?>">
+                                            <?php echo $covCnt; ?>
+                                        </button>
+                                    </td>
+                                <?php endforeach; ?>
                             </tr>
                         </tbody>
                     </table>
@@ -1326,7 +1588,7 @@ $reportSummary = [
 
                 <div class="report-grid">
                     <div class="chart-card">
-                        <h4><i class="fas fa-chart-bar" style="color:var(--orange);"></i> Return Filing vs. Not Filed</h4>
+                        <h4><i class="fas fa-chart-bar" style="color:var(--orange);"></i> Return Filing vs. Not Filed (Click Bar to Inspect)</h4>
                         <div class="chart-box">
                             <canvas id="filingBarChart"></canvas>
                         </div>
@@ -1351,7 +1613,10 @@ $reportSummary = [
                 </div>
 
                 <form method="POST" enctype="multipart/form-data">
-                    <input type="hidden" name="compliance_month" value="<?php echo htmlspecialchars($selectedMonth); ?>">
+                    <div style="margin-bottom:12px; max-width:220px;">
+                        <label>Compliance Month</label>
+                        <input type="month" name="compliance_month" value="<?php echo htmlspecialchars($selectedMonth); ?>">
+                    </div>
                     <div class="drop-zone" id="sheetDropZone">
                         <p style="margin:0 0 8px; font-weight:700; color:var(--navy);">
                             <i class="fas fa-cloud-upload-alt" style="color:var(--orange);"></i> Drag &amp; drop compliance CSV file here or select a .csv file
@@ -1368,7 +1633,10 @@ $reportSummary = [
                         <i class="fas fa-plus-circle"></i> Add Row Manually (<?php echo htmlspecialchars(formatMonthLabel($selectedMonth)); ?> — Optional Columns)
                     </label>
                     <form method="POST">
-                        <input type="hidden" name="compliance_month" value="<?php echo htmlspecialchars($selectedMonth); ?>">
+                        <div style="margin-bottom:14px; max-width:220px;">
+                            <label>Compliance Month</label>
+                            <input type="month" name="compliance_month" value="<?php echo htmlspecialchars($selectedMonth); ?>">
+                        </div>
                         <div class="form-grid">
                             <div><label>S.No.</label><input type="number" name="s_no" placeholder="Optional"></div>
                             <div><label>Client</label><input type="text" name="client_code" placeholder="Optional"></div>
@@ -1548,6 +1816,53 @@ $reportSummary = [
         </div>
     </div>
 
+    <!-- Return Filing Status Clients Modal -->
+    <div class="modal-overlay" id="returnStatusModal">
+        <div class="modal-card modal-wide">
+            <div class="modal-header">
+                <div>
+                    <h3 id="returnModalTitle"><i class="fas fa-list-check" style="color:var(--orange);"></i> Return Clients</h3>
+                    <div id="returnModalSubtitle" style="font-size:12.5px; color:var(--text-muted); margin-top:3px;"></div>
+                </div>
+                <button type="button" class="close-modal-btn" onclick="closeReturnStatusModal()"><i class="fas fa-times"></i></button>
+            </div>
+
+            <div class="modal-filter-tabs">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-danger" id="tabBtnNotFiled" style="padding:7px 12px; font-size:12px;" onclick="setModalFilterMode('not_filed')">
+                        <i class="fas fa-times-circle"></i> Not Filed (<span id="countNotFiled">0</span>)
+                    </button>
+                    <button type="button" class="btn btn-outline" id="tabBtnFiled" style="padding:7px 12px; font-size:12px;" onclick="setModalFilterMode('filed')">
+                        <i class="fas fa-check-circle"></i> Filed (<span id="countFiled">0</span>)
+                    </button>
+                    <button type="button" class="btn btn-outline" id="tabBtnAll" style="padding:7px 12px; font-size:12px;" onclick="setModalFilterMode('all')">
+                        <i class="fas fa-users"></i> All (<span id="countAll">0</span>)
+                    </button>
+                </div>
+                <input type="text" id="returnModalSearch" placeholder="Filter inside modal by name, trade name, GSTIN..." oninput="renderReturnModalRows()" style="max-width:300px; padding:7px 11px; font-size:12px;">
+            </div>
+
+            <div class="modal-table-wrap">
+                <table class="modal-table">
+                    <thead>
+                        <tr>
+                            <th>S.No.</th>
+                            <th>Client Code</th>
+                            <th>Client Name</th>
+                            <th>Trade Name</th>
+                            <th>GSTIN</th>
+                            <th>Mobile</th>
+                            <th>Selected Return</th>
+                            <th>Bill Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="returnModalTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
     <!-- Edit Row Modal -->
     <div class="modal-overlay" id="editRowModal">
         <div class="modal-card">
@@ -1589,7 +1904,55 @@ $reportSummary = [
         </div>
     </div>
 
-    <script>
+   <script>
+        <?php
+        $cleanModalPayload = array_map(static function (array $row): array {
+            array_walk_recursive($row, static function (&$val): void {
+                if (is_string($val)) {
+                    if (function_exists('mb_convert_encoding')) {
+                        $val = mb_convert_encoding($val, 'UTF-8', 'UTF-8');
+                    }
+                    if (function_exists('iconv')) {
+                        $converted = @iconv('UTF-8', 'UTF-8//IGNORE', $val);
+                        if ($converted !== false) {
+                            $val = $converted;
+                        }
+                    }
+                }
+            });
+            return $row;
+        }, is_array($clientModalPayload) ? $clientModalPayload : []);
+
+        $recordsJson = json_encode(
+            $cleanModalPayload,
+            JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | (defined('JSON_INVALID_UTF8_SUBSTITUTE') ? JSON_INVALID_UTF8_SUBSTITUTE : 0)
+        );
+        if (!is_string($recordsJson) || $recordsJson === '') {
+            $recordsJson = '[]';
+        }
+
+        $monthLabelStr = formatMonthLabel($selectedMonth);
+        if (function_exists('iconv')) {
+            $tmpLabel = @iconv('UTF-8', 'UTF-8//IGNORE', $monthLabelStr);
+            if ($tmpLabel !== false) {
+                $monthLabelStr = $tmpLabel;
+            }
+        }
+        $monthLabelJson = json_encode(
+            $monthLabelStr,
+            JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | (defined('JSON_INVALID_UTF8_SUBSTITUTE') ? JSON_INVALID_UTF8_SUBSTITUTE : 0)
+        );
+        if (!is_string($monthLabelJson) || $monthLabelJson === '') {
+            $monthLabelJson = '""';
+        }
+        ?>
+        const COMPLIANCE_RECORDS = <?php echo $recordsJson; ?>;
+        const SELECTED_MONTH_LABEL = <?php echo $monthLabelJson; ?>;
+        const RETURN_KEYS = ['GSTR3B', 'GSTR1', 'TDS', 'CMP08'];
+
+        let activeModalReturn = 'GSTR3B';
+        let activeModalFilter = 'not_filed';
+
         function updateClock() {
             const now = new Date();
             const dateEl = document.getElementById('liveDate');
@@ -1640,6 +2003,165 @@ $reportSummary = [
             });
         }
 
+        function getReturnStatusField(retCode) {
+            const map = {
+                GSTR3B: 'gstr3b_status',
+                GSTR1:  'gstr1_status',
+                TDS:    'tds_status',
+                CMP08:  'cmp08_status'
+            };
+            return map[retCode] || 'gstr3b_status';
+        }
+
+        function openReturnStatusModal(retCode, filterMode) {
+            if (!RETURN_KEYS.includes(retCode)) retCode = 'GSTR3B';
+            if (!['not_filed', 'filed', 'all'].includes(filterMode)) filterMode = 'not_filed';
+
+            activeModalReturn = retCode;
+            activeModalFilter = filterMode;
+
+            const searchInput = document.getElementById('returnModalSearch');
+            if (searchInput) searchInput.value = '';
+
+            let filedCount = 0;
+            let notFiledCount = 0;
+            COMPLIANCE_RECORDS.forEach(item => {
+                if (item.filed_map && item.filed_map[retCode]) {
+                    filedCount++;
+                } else {
+                    notFiledCount++;
+                }
+            });
+
+            document.getElementById('countFiled').textContent = String(filedCount);
+            document.getElementById('countNotFiled').textContent = String(notFiledCount);
+            document.getElementById('countAll').textContent = String(COMPLIANCE_RECORDS.length);
+
+            syncModalFilterButtons();
+            renderReturnModalRows();
+            document.getElementById('returnStatusModal')?.classList.add('open');
+        }
+
+        function setModalFilterMode(mode) {
+            if (!['not_filed', 'filed', 'all'].includes(mode)) return;
+            activeModalFilter = mode;
+            syncModalFilterButtons();
+            renderReturnModalRows();
+        }
+
+        function syncModalFilterButtons() {
+            const btnNot = document.getElementById('tabBtnNotFiled');
+            const btnFiled = document.getElementById('tabBtnFiled');
+            const btnAll = document.getElementById('tabBtnAll');
+
+            [btnNot, btnFiled, btnAll].forEach(b => {
+                if (!b) return;
+                b.className = 'btn btn-outline';
+            });
+
+            if (activeModalFilter === 'not_filed' && btnNot) btnNot.className = 'btn btn-danger';
+            if (activeModalFilter === 'filed' && btnFiled) btnFiled.className = 'btn btn-navy';
+            if (activeModalFilter === 'all' && btnAll) btnAll.className = 'btn btn-orange';
+
+            const modeLabelMap = {
+                not_filed: 'Not Filed Clients',
+                filed:     'Filed Clients',
+                all:       'All Clients'
+            };
+            const titleEl = document.getElementById('returnModalTitle');
+            const subEl = document.getElementById('returnModalSubtitle');
+            if (titleEl) {
+                titleEl.innerHTML = `<i class="fas fa-list-check" style="color:var(--orange);"></i> ${escapeHtml(activeModalReturn)} — ${escapeHtml(modeLabelMap[activeModalFilter])}`;
+            }
+            if (subEl) {
+                subEl.textContent = `Period: ${SELECTED_MONTH_LABEL} • Click "Edit" on any client to update filing status.`;
+            }
+        }
+
+        function renderReturnModalRows() {
+            const tbody = document.getElementById('returnModalTableBody');
+            if (!tbody) return;
+
+            const q = (document.getElementById('returnModalSearch')?.value || '').trim().toLowerCase();
+            const statusField = getReturnStatusField(activeModalReturn);
+
+            const filtered = COMPLIANCE_RECORDS.filter(item => {
+                const isFiled = Boolean(item.filed_map && item.filed_map[activeModalReturn]);
+                if (activeModalFilter === 'not_filed' && isFiled) return false;
+                if (activeModalFilter === 'filed' && !isFiled) return false;
+
+                if (q !== '') {
+                    const blob = [
+                        item.client_code,
+                        item.client_name,
+                        item.trade_name,
+                        item.gstin,
+                        item.mobile_no,
+                        item[statusField],
+                        item.bill_status
+                    ].join(' ').toLowerCase();
+                    if (!blob.includes(q)) return false;
+                }
+                return true;
+            });
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:22px; color:#64748b;">No matching clients found for ${escapeHtml(activeModalReturn)} in ${escapeHtml(SELECTED_MONTH_LABEL)}.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = filtered.map(item => {
+                const isFiled = Boolean(item.filed_map && item.filed_map[activeModalReturn]);
+                const rawVal = (item[statusField] || '').trim();
+                const statusBadge = isFiled
+                    ? `<span class="pill-filed">${escapeHtml(rawVal || 'Filed')}</span>`
+                    : `<span class="pill-unfiled">${escapeHtml(rawVal || 'Not Filed')}</span>`;
+
+                return `
+                    <tr>
+                        <td>${escapeHtml(item.s_no)}</td>
+                        <td>${escapeHtml(item.client_code)}</td>
+                        <td><strong>${escapeHtml(item.client_name)}</strong></td>
+                        <td>${escapeHtml(item.trade_name)}</td>
+                        <td>${escapeHtml(item.gstin)}</td>
+                        <td>${escapeHtml(item.mobile_no)}</td>
+                        <td>${statusBadge}</td>
+                        <td>${escapeHtml(item.bill_status)}</td>
+                        <td>
+                            <button type="button" class="btn btn-orange" style="padding:5px 9px; font-size:11px;" onclick="inspectRowFromStatusModal(${Number(item.id)})">
+                                <i class="fas fa-edit"></i> Edit
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function inspectRowFromStatusModal(rowId) {
+            const target = COMPLIANCE_RECORDS.find(r => Number(r.id) === Number(rowId));
+            closeReturnStatusModal();
+            if (target) {
+                openEditModal(target);
+            }
+        }
+
+        function closeReturnStatusModal() {
+            document.getElementById('returnStatusModal')?.classList.remove('open');
+        }
+
+        document.getElementById('returnStatusModal')?.addEventListener('click', function(e) {
+            if (e.target === this) closeReturnStatusModal();
+        });
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
         function openEditModal(row) {
             document.getElementById('edit_row_id').value = row.id || '';
             document.getElementById('edit_s_no').value = row.s_no || '';
@@ -1661,80 +2183,94 @@ $reportSummary = [
             document.getElementById('edit_tds_status').value = row.tds_status || '';
             document.getElementById('edit_cmp08_status').value = row.cmp08_status || '';
             document.getElementById('edit_bill_status').value = row.bill_status || '';
-            document.getElementById('editRowModal').classList.add('open');
+            document.getElementById('editRowModal')?.classList.add('open');
         }
 
         function closeEditModal() {
-            document.getElementById('editRowModal').classList.remove('open');
+            document.getElementById('editRowModal')?.classList.remove('open');
         }
 
         document.getElementById('editRowModal')?.addEventListener('click', function(e) {
             if (e.target === this) closeEditModal();
         });
 
-        // Compliance Charts strictly from database rows
-        const barCtx = document.getElementById('filingBarChart');
-        if (barCtx && typeof Chart !== 'undefined') {
-            new Chart(barCtx, {
-                type: 'bar',
-                data: {
-                    labels: ['GSTR3B', 'GSTR1', 'TDS', 'CMP08'],
-                    datasets: [
-                        {
-                            label: 'No. of Filing',
-                            data: [
-                                <?php echo (int)$reportSummary['returns']['GSTR3B']['filed']; ?>,
-                                <?php echo (int)$reportSummary['returns']['GSTR1']['filed']; ?>,
-                                <?php echo (int)$reportSummary['returns']['TDS']['filed']; ?>,
-                                <?php echo (int)$reportSummary['returns']['CMP08']['filed']; ?>
-                            ],
-                            backgroundColor: '#0b3c74',
-                            borderRadius: 6
+        try {
+            const barCtx = document.getElementById('filingBarChart');
+            if (barCtx && typeof Chart !== 'undefined') {
+                new Chart(barCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: ['GSTR3B', 'GSTR1', 'TDS', 'CMP08'],
+                        datasets: [
+                            {
+                                label: 'No. of Filing',
+                                data: [
+                                    <?php echo (int)$reportSummary['returns']['GSTR3B']['filed']; ?>,
+                                    <?php echo (int)$reportSummary['returns']['GSTR1']['filed']; ?>,
+                                    <?php echo (int)$reportSummary['returns']['TDS']['filed']; ?>,
+                                    <?php echo (int)$reportSummary['returns']['CMP08']['filed']; ?>
+                                ],
+                                backgroundColor: '#0b3c74',
+                                borderRadius: 6
+                            },
+                            {
+                                label: 'Not Filed',
+                                data: [
+                                    <?php echo (int)$reportSummary['returns']['GSTR3B']['not_filed']; ?>,
+                                    <?php echo (int)$reportSummary['returns']['GSTR1']['not_filed']; ?>,
+                                    <?php echo (int)$reportSummary['returns']['TDS']['not_filed']; ?>,
+                                    <?php echo (int)$reportSummary['returns']['CMP08']['not_filed']; ?>
+                                ],
+                                backgroundColor: '#ff8c00',
+                                borderRadius: 6
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        onClick: function(_event, elements) {
+                            if (!elements || elements.length === 0) return;
+                            const el = elements[0];
+                            const retCode = RETURN_KEYS[el.index] || 'GSTR3B';
+                            const mode = el.datasetIndex === 0 ? 'filed' : 'not_filed';
+                            openReturnStatusModal(retCode, mode);
                         },
-                        {
-                            label: 'Not Filed',
-                            data: [
-                                <?php echo (int)$reportSummary['returns']['GSTR3B']['not_filed']; ?>,
-                                <?php echo (int)$reportSummary['returns']['GSTR1']['not_filed']; ?>,
-                                <?php echo (int)$reportSummary['returns']['TDS']['not_filed']; ?>,
-                                <?php echo (int)$reportSummary['returns']['CMP08']['not_filed']; ?>
-                            ],
-                            backgroundColor: '#ff8c00',
-                            borderRadius: 6
-                        }
-                    ]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: { legend: { position: 'top' } },
-                    scales: { y: { beginAtZero: true } }
-                }
-            });
+                        plugins: { legend: { position: 'top' } },
+                        scales: { y: { beginAtZero: true } }
+                    }
+                });
+            }
+        } catch (err) {
+            console.error('Bar chart error:', err);
         }
 
-        const doughnutCtx = document.getElementById('schemeDoughnutChart');
-        if (doughnutCtx && typeof Chart !== 'undefined') {
-            new Chart(doughnutCtx, {
-                type: 'doughnut',
-                data: {
-                    labels: ['Monthly', 'QRMP', 'Other / Comp'],
-                    datasets: [{
-                        data: [
-                            <?php echo (int)$reportSummary['monthly']; ?>,
-                            <?php echo (int)$reportSummary['qrmp']; ?>,
-                            <?php echo (int)$reportSummary['other']; ?>
-                        ],
-                        backgroundColor: ['#0b3c74', '#ff8c00', '#10b981'],
-                        borderWidth: 1
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: { legend: { position: 'bottom' } }
-                }
-            });
+        try {
+            const doughnutCtx = document.getElementById('schemeDoughnutChart');
+            if (doughnutCtx && typeof Chart !== 'undefined') {
+                new Chart(doughnutCtx, {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['Monthly', 'QRMP', 'Other / Comp'],
+                        datasets: [{
+                            data: [
+                                <?php echo (int)$reportSummary['monthly']; ?>,
+                                <?php echo (int)$reportSummary['qrmp']; ?>,
+                                <?php echo (int)$reportSummary['other']; ?>
+                            ],
+                            backgroundColor: ['#0b3c74', '#ff8c00', '#10b981'],
+                            borderWidth: 1
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { position: 'bottom' } }
+                    }
+                });
+            }
+        } catch (err) {
+            console.error('Doughnut chart error:', err);
         }
     </script>
 </body>

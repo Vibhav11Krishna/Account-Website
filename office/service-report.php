@@ -672,6 +672,7 @@ $js_data = json_encode($counts);
         </div>
 
         <a href="manage-employees.php"><i class="fas fa-user-tie"></i> Manage Employees</a>
+        <a href="gst-compliance.php"><i class="fas fa-file-invoice-dollar"></i> GST Compliance</a>
         <a href="all-messages.php"><i class="fas fa-inbox"></i> Web Inbox</a>
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
