@@ -4,7 +4,7 @@ include('../db.php');
 
 // 1. Security Check
 if (!isset($_SESSION['user']) || $_SESSION['user']['role'] != 'admin') {
-    header("Location: ../Login.php");
+    header("Location: ../Register.php");
     exit();
 }
 
