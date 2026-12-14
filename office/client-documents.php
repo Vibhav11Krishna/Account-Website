@@ -37,66 +37,160 @@ if (isset($conn) && $conn instanceof mysqli) {
             $stmtAdmin->close();
         }
     }
+
+    $conn->query("CREATE TABLE IF NOT EXISTS `client_subfolders` (
+        `id` INT(11) NOT NULL AUTO_INCREMENT,
+        `client_id` VARCHAR(50) NOT NULL,
+        `folder_name` VARCHAR(255) NOT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`),
+        UNIQUE KEY `uniq_client_folder` (`client_id`, `folder_name`),
+        KEY `idx_client_id` (`client_id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 }
 $initials = strtoupper(substr(trim((string)$adminName), 0, 1) ?: 'A');
 
+function cleanSubfolder($raw) {
+    $raw = trim((string)$raw);
+    $raw = str_replace(['\\', '/', '..'], '', $raw);
+    $raw = preg_replace('/[^\w\s\-\.\(\)&]/u', '', $raw);
+    return trim((string)$raw, " .");
+}
+
+function vaultUrl($cid, $sub = '') {
+    $url = "client-documents.php?cid=" . urlencode((string)$cid);
+    if ($sub !== '') {
+        $url .= "&sub=" . urlencode((string)$sub);
+    }
+    return $url;
+}
+
+// Create a new subfolder inside the client folder
+if (isset($_POST['create_subfolder'])) {
+    $c_id = trim((string)$_POST['client_id']);
+    $sub = cleanSubfolder($_POST['subfolder_name'] ?? '');
+
+    if ($c_id !== '' && $sub !== '') {
+        $subDir = "../storage/clients/" . basename($c_id) . "/" . $sub . "/";
+        if (!file_exists($subDir)) {
+            mkdir($subDir, 0777, true);
+        }
+        $stmtSub = $conn->prepare("INSERT IGNORE INTO client_subfolders (client_id, folder_name) VALUES (?, ?)");
+        if ($stmtSub) {
+            $stmtSub->bind_param("ss", $c_id, $sub);
+            $stmtSub->execute();
+            $stmtSub->close();
+        }
+    }
+    header("Location: " . vaultUrl($c_id));
+    exit();
+}
+
+// Upload files into the selected subfolder
 if (isset($_POST['upload_doc'])) {
-    $c_id = mysqli_real_escape_string($conn, $_POST['client_id']);
-    $type = mysqli_real_escape_string($conn, $_POST['doc_type']);
-    $target_dir = "../storage/clients/" . $c_id . "/";
+    $c_id = trim((string)$_POST['client_id']);
+    $type = trim((string)($_POST['doc_type'] ?? ''));
+    $sub = cleanSubfolder($_POST['subfolder'] ?? '');
 
-    if (!file_exists($target_dir)) mkdir($target_dir, 0777, true);
+    $target_dir = "../storage/clients/" . basename($c_id) . "/";
+    if ($sub !== '') {
+        $target_dir .= $sub . "/";
+        $stmtSub = $conn->prepare("INSERT IGNORE INTO client_subfolders (client_id, folder_name) VALUES (?, ?)");
+        if ($stmtSub) {
+            $stmtSub->bind_param("ss", $c_id, $sub);
+            $stmtSub->execute();
+            $stmtSub->close();
+        }
+    }
 
-    // Loop through the uploaded files array
+    if (!file_exists($target_dir)) {
+        mkdir($target_dir, 0777, true);
+    }
+
     foreach ($_FILES['files']['name'] as $key => $file_name) {
+        if (($_FILES['files']['error'][$key] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            continue;
+        }
         $file_name = basename($file_name);
         $target_file = $target_dir . time() . "_" . $file_name;
 
         if (move_uploaded_file($_FILES['files']['tmp_name'][$key], $target_file)) {
-            $stmt = $conn->prepare("INSERT INTO client_files (client_id, file_name, file_type, file_path) VALUES (?, ?, ?, ?)");
-            $stmt->bind_param("ssss", $c_id, $file_name, $type, $target_file);
+            $stmt = $conn->prepare("INSERT INTO client_files (client_id, file_name, file_type, subfolder, file_path, status) VALUES (?, ?, ?, ?, ?, 'Internal')");
+            $stmt->bind_param("sssss", $c_id, $file_name, $type, $sub, $target_file);
             $stmt->execute();
+            $stmt->close();
         }
     }
-    header("Location: client-documents.php?cid=" . $c_id);
+    header("Location: " . vaultUrl($c_id, $sub));
     exit();
 }
 
-// 2. Backend: Delete File Logic
+// Delete File Logic
 if (isset($_GET['delete']) && isset($_GET['cid'])) {
     $file_id = intval($_GET['delete']);
-    $c_id = intval($_GET['cid']);
+    $c_id = trim((string)$_GET['cid']);
+    $sub = cleanSubfolder($_GET['sub'] ?? '');
 
-    $result = $conn->query("SELECT file_path FROM client_files WHERE id = $file_id");
-    if ($row = $result->fetch_assoc()) {
-        if (file_exists($row['file_path'])) unlink($row['file_path']);
-        $conn->query("DELETE FROM client_files WHERE id = $file_id");
+    $stmtSel = $conn->prepare("SELECT file_path FROM client_files WHERE id = ? AND client_id = ? LIMIT 1");
+    if ($stmtSel) {
+        $stmtSel->bind_param("is", $file_id, $c_id);
+        $stmtSel->execute();
+        $result = $stmtSel->get_result();
+        if ($row = $result->fetch_assoc()) {
+            if (!empty($row['file_path']) && file_exists($row['file_path'])) {
+                unlink($row['file_path']);
+            }
+        }
+        $stmtSel->close();
     }
-    header("Location: client-documents.php?cid=" . $c_id);
+    $stmtDel = $conn->prepare("DELETE FROM client_files WHERE id = ? AND client_id = ?");
+    if ($stmtDel) {
+        $stmtDel->bind_param("is", $file_id, $c_id);
+        $stmtDel->execute();
+        $stmtDel->close();
+    }
+    header("Location: " . vaultUrl($c_id, $sub));
     exit();
 }
+
+// Share / Recall / Delete Actions
 if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
     $file_id = intval($_GET['file_id']);
-    $c_id = intval($_GET['cid']);
+    $c_id = trim((string)$_GET['cid']);
+    $sub = cleanSubfolder($_GET['sub'] ?? '');
     $action = $_GET['action'];
 
     if ($action == 'share') {
-        $stmt = $conn->prepare("UPDATE client_files SET status = 'Released' WHERE id = ?");
-        $stmt->bind_param("i", $file_id);
+        $stmt = $conn->prepare("UPDATE client_files SET status = 'Released' WHERE id = ? AND client_id = ?");
+        $stmt->bind_param("is", $file_id, $c_id);
         $stmt->execute();
+        $stmt->close();
     } elseif ($action == 'unshare') {
-        $stmt = $conn->prepare("UPDATE client_files SET status = 'Internal' WHERE id = ?");
-        $stmt->bind_param("i", $file_id);
+        $stmt = $conn->prepare("UPDATE client_files SET status = 'Internal' WHERE id = ? AND client_id = ?");
+        $stmt->bind_param("is", $file_id, $c_id);
         $stmt->execute();
+        $stmt->close();
     } elseif ($action == 'delete') {
-        // Get path and delete file
-        $res = $conn->query("SELECT file_path FROM client_files WHERE id = $file_id");
-        if ($row = $res->fetch_assoc()) {
-            if (file_exists($row['file_path'])) unlink($row['file_path']);
-            $conn->query("DELETE FROM client_files WHERE id = $file_id");
+        $stmtSel = $conn->prepare("SELECT file_path FROM client_files WHERE id = ? AND client_id = ? LIMIT 1");
+        if ($stmtSel) {
+            $stmtSel->bind_param("is", $file_id, $c_id);
+            $stmtSel->execute();
+            $res = $stmtSel->get_result();
+            if ($row = $res->fetch_assoc()) {
+                if (!empty($row['file_path']) && file_exists($row['file_path'])) {
+                    unlink($row['file_path']);
+                }
+            }
+            $stmtSel->close();
+        }
+        $stmtDel = $conn->prepare("DELETE FROM client_files WHERE id = ? AND client_id = ?");
+        if ($stmtDel) {
+            $stmtDel->bind_param("is", $file_id, $c_id);
+            $stmtDel->execute();
+            $stmtDel->close();
         }
     }
-    header("Location: client-documents.php?cid=" . $c_id);
+    header("Location: " . vaultUrl($c_id, $sub));
     exit();
 }
 ?>
@@ -540,11 +634,6 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
             color: white;
         }
 
-        .btn-down {
-            background: #ffedd5;
-            color: #c2410c;
-        }
-
         .btn-del {
             background: #fee2e2;
             color: #b91c1c;
@@ -611,13 +700,13 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
 
         <div class="sidebar-profile">
             <div class="profile-avatar-wrapper">
-    <div class="sidebar-avatar"><?php echo htmlspecialchars($initials); ?></div>
-    <div class="online-status"></div>
-</div>
-<div class="profile-info">
-    <strong><?php echo htmlspecialchars($adminName); ?></strong>
-    <span>System Administrator</span>
-</div>
+                <div class="sidebar-avatar"><?php echo htmlspecialchars($initials); ?></div>
+                <div class="online-status"></div>
+            </div>
+            <div class="profile-info">
+                <strong><?php echo htmlspecialchars($adminName); ?></strong>
+                <span>System Administrator</span>
+            </div>
         </div>
 
         <div class="sidebar-nav-title">Main Menu</div>
@@ -656,7 +745,7 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
             </a>
             <div class="dropdown-content" id="reportsMenu">
                 <a href="dsc-register.php">DSC Register</a>
-                 <a href="daily-work-report.php">Daily Work Report</a>
+                <a href="daily-work-report.php">Daily Work Report</a>
                 <a href="service-report.php">Service Report</a>
                 <a href="revenue-analytics.php">Revenue Analytics</a>
                 <a href="Client-Revenue.php">Client Revenue</a>
@@ -681,8 +770,11 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
         </div>
 
         <a href="manage-employees.php"><i class="fas fa-user-tie"></i> Manage Employees</a>
+        <div class="sidebar-nav-title" style="margin-top:15px;">Compliance &amp; Trackers</div>
         <a href="gst-compliance.php"><i class="fas fa-file-invoice-dollar"></i> GST Compliance</a>
-         <a href="itr-tracker.php"><i class="fas fa-receipt"></i> ITR Compliance</a>
+        <a href="gst-tracker.php"><i class="fas fa-file-invoice-dollar"></i> GST Clients</a>
+        <a href="itr-tracker.php"><i class="fas fa-receipt"></i> ITR Compliance</a>
+        <a href="msme-tracker.php"><i class="fas fa-industry"></i> MSME Clients</a>
         <a href="all-messages.php"><i class="fas fa-inbox"></i> Web Inbox</a>
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
@@ -704,24 +796,24 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
                     </div>
                 </div>
 
-              <div class="header-user-pill">
-    <span class="header-user-name"><?php echo htmlspecialchars($adminName); ?></span>
-    <a href="../logout.php" class="header-logout-icon" title="Logout">
-        <i class="fas fa-power-off"></i>
-    </a>
-</div>
+                <div class="header-user-pill">
+                    <span class="header-user-name"><?php echo htmlspecialchars($adminName); ?></span>
+                    <a href="../logout.php" class="header-logout-icon" title="Logout">
+                        <i class="fas fa-power-off"></i>
+                    </a>
+                </div>
             </div>
         </header>
 
         <div class="content-body">
-            <div style="display: flex; justify-content: center; margin-bottom: 24px;">
-                <input type="text" id="clientSearch" onkeyup="filterClients()" placeholder="Search company name...">
-            </div>
-
             <?php if (!isset($_GET['cid'])): ?>
+                <!-- Step 1: Client Folders -->
+                <div style="display: flex; justify-content: center; margin-bottom: 24px;">
+                    <input type="text" id="clientSearch" onkeyup="filterClients()" placeholder="Search company name...">
+                </div>
+
                 <div class="folder-grid">
                     <?php
-                    // Updated: Selecting 'company_name' instead of 'owner_name'
                     $colors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
                     $clients = $conn->query("SELECT client_id, company_name FROM client_profiles");
                     $i = 0;
@@ -733,92 +825,245 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
                         </div>
                     <?php endwhile; ?>
                 </div>
-            <?php else:
-                $cid = $_GET['cid'];
-                $cid_safe = mysqli_real_escape_string($conn, $cid);
-                $files = $conn->query("SELECT * FROM client_files WHERE client_id='$cid_safe' ORDER BY id DESC");
+
+            <?php elseif (!isset($_GET['sub']) || trim((string)$_GET['sub']) === ''):
+                // Step 2: Inside Client Folder -> Subfolders List + Create Subfolder Button
+                $cid = trim((string)$_GET['cid']);
+                $companyName = 'Client Folder';
+                $stmtC = $conn->prepare("SELECT company_name FROM client_profiles WHERE client_id = ? LIMIT 1");
+                if ($stmtC) {
+                    $stmtC->bind_param("s", $cid);
+                    $stmtC->execute();
+                    $resC = $stmtC->get_result();
+                    if (($rowC = $resC->fetch_assoc()) && !empty($rowC['company_name'])) {
+                        $companyName = $rowC['company_name'];
+                    }
+                    $stmtC->close();
+                }
+
+                $subMap = [];
+                $stmtSf = $conn->prepare("SELECT folder_name FROM client_subfolders WHERE client_id = ? ORDER BY folder_name ASC");
+                if ($stmtSf) {
+                    $stmtSf->bind_param("s", $cid);
+                    $stmtSf->execute();
+                    $resSf = $stmtSf->get_result();
+                    while ($r = $resSf->fetch_assoc()) {
+                        $fn = cleanSubfolder($r['folder_name'] ?? '');
+                        if ($fn !== '') $subMap[$fn] = true;
+                    }
+                    $stmtSf->close();
+                }
+
+                $stmtFf = $conn->prepare("SELECT DISTINCT subfolder FROM client_files WHERE client_id = ? AND subfolder != ''");
+                if ($stmtFf) {
+                    $stmtFf->bind_param("s", $cid);
+                    $stmtFf->execute();
+                    $resFf = $stmtFf->get_result();
+                    while ($r = $resFf->fetch_assoc()) {
+                        $fn = cleanSubfolder($r['subfolder'] ?? '');
+                        if ($fn !== '') $subMap[$fn] = true;
+                    }
+                    $stmtFf->close();
+                }
+
+                $subfolders = array_keys($subMap);
+                natcasesort($subfolders);
             ?>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; gap:12px; flex-wrap:wrap;">
-                    <a href="client-documents.php" style="
-                        display: inline-flex; 
-                        align-items: center; 
-                        gap: 8px; 
-                        padding: 10px 18px; 
-                        background: #ffffff; 
-                        color: var(--navy); 
-                        text-decoration: none; 
-                        border-radius: 10px; 
-                        font-weight: 700; 
-                        font-size: 13px; 
-                        border: 1px solid var(--border);
-                        box-shadow: var(--shadow-sm);
-                        transition: all 0.2s;">
-                        <i class="fas fa-arrow-left"></i> Back to Folders
-                    </a>
-                    <button type="button" onclick="openUploadModal('<?php echo htmlspecialchars($cid, ENT_QUOTES); ?>')" style="padding:10px 20px; background:var(--navy); color:white; border:none; border-radius:10px; font-family:inherit; font-weight:700; font-size:13px; cursor:pointer; box-shadow:var(--shadow-sm);">
-                        <i class="fas fa-plus"></i> Upload File
+                    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <a href="client-documents.php" style="
+                            display: inline-flex;
+                            align-items: center;
+                            gap: 8px;
+                            padding: 10px 18px;
+                            background: #ffffff;
+                            color: var(--navy);
+                            text-decoration: none;
+                            border-radius: 10px;
+                            font-weight: 700;
+                            font-size: 13px;
+                            border: 1px solid var(--border);
+                            box-shadow: var(--shadow-sm);">
+                            <i class="fas fa-arrow-left"></i> Back to Clients
+                        </a>
+                        <h2 style="margin:0; font-size:17px; color:var(--navy); font-weight:800;">
+                            <i class="fas fa-folder-open" style="color:var(--orange);"></i> <?php echo htmlspecialchars($companyName); ?> — Subfolders
+                        </h2>
+                    </div>
+
+                    <button type="button" onclick="openSubfolderModal('<?php echo htmlspecialchars($cid, ENT_QUOTES); ?>')" style="padding:10px 20px; background:var(--navy); color:white; border:none; border-radius:10px; font-family:inherit; font-weight:700; font-size:13px; cursor:pointer; box-shadow:var(--shadow-sm);">
+                        <i class="fas fa-folder-plus"></i> Create Subfolder
                     </button>
                 </div>
+
+                <?php if (empty($subfolders)): ?>
+                    <div style="background:var(--card-bg); border:1px solid var(--border); border-radius:16px; padding:36px; text-align:center; color:var(--text-muted); box-shadow:var(--shadow-sm);">
+                        <i class="fas fa-folder-plus" style="font-size:32px; color:var(--orange); margin-bottom:10px;"></i>
+                        <div style="font-weight:700; color:var(--navy); font-size:15px;">No subfolders created yet</div>
+                        <div style="font-size:13px; margin-top:4px;">Click <strong>Create Subfolder</strong> to make a folder (like GST, ITR, or FY 2025-26), then open it to upload files.</div>
+                    </div>
+                <?php else: ?>
+                    <div class="folder-grid">
+                        <?php
+                        $subColors = ['#ff8c00', '#10b981', '#3b82f6', '#8b5cf6', '#ef4444'];
+                        $sIdx = 0;
+                        foreach ($subfolders as $sfName):
+                        ?>
+                            <div class="folder-card" onclick="location.href='<?php echo htmlspecialchars(vaultUrl($cid, $sfName), ENT_QUOTES); ?>'">
+                                <i class="fas fa-folder" style="font-size: 40px; color: <?php echo $subColors[$sIdx++ % count($subColors)]; ?>;"></i>
+                                <div style="margin-top:12px; font-weight:700; color:var(--navy); font-size:14px;"><?php echo htmlspecialchars($sfName); ?></div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+
+            <?php else:
+                // Step 3: Inside a Specific Subfolder -> Add / Manage Files in This Subfolder
+                $cid = trim((string)$_GET['cid']);
+                $sub = cleanSubfolder($_GET['sub']);
+                if ($sub === '') {
+                    header("Location: " . vaultUrl($cid));
+                    exit();
+                }
+
+                $companyName = 'Client Folder';
+                $stmtC = $conn->prepare("SELECT company_name FROM client_profiles WHERE client_id = ? LIMIT 1");
+                if ($stmtC) {
+                    $stmtC->bind_param("s", $cid);
+                    $stmtC->execute();
+                    $resC = $stmtC->get_result();
+                    if (($rowC = $resC->fetch_assoc()) && !empty($rowC['company_name'])) {
+                        $companyName = $rowC['company_name'];
+                    }
+                    $stmtC->close();
+                }
+
+                $stmtFiles = $conn->prepare("SELECT * FROM client_files WHERE client_id = ? AND subfolder = ? ORDER BY id DESC");
+                $files = null;
+                if ($stmtFiles) {
+                    $stmtFiles->bind_param("ss", $cid, $sub);
+                    $stmtFiles->execute();
+                    $files = $stmtFiles->get_result();
+                }
+            ?>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; gap:12px; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <a href="<?php echo htmlspecialchars(vaultUrl($cid)); ?>" style="
+                            display: inline-flex;
+                            align-items: center;
+                            gap: 8px;
+                            padding: 10px 18px;
+                            background: #ffffff;
+                            color: var(--navy);
+                            text-decoration: none;
+                            border-radius: 10px;
+                            font-weight: 700;
+                            font-size: 13px;
+                            border: 1px solid var(--border);
+                            box-shadow: var(--shadow-sm);">
+                            <i class="fas fa-arrow-left"></i> Back to Subfolders
+                        </a>
+                        <h2 style="margin:0; font-size:17px; color:var(--navy); font-weight:800;">
+                            <?php echo htmlspecialchars($companyName); ?> <span style="color:var(--text-muted);">/</span> <i class="fas fa-folder-open" style="color:var(--orange);"></i> <?php echo htmlspecialchars($sub); ?>
+                        </h2>
+                    </div>
+
+                    <button type="button" onclick="openUploadModal('<?php echo htmlspecialchars($cid, ENT_QUOTES); ?>', '<?php echo htmlspecialchars($sub, ENT_QUOTES); ?>')" style="padding:10px 20px; background:var(--navy); color:white; border:none; border-radius:10px; font-family:inherit; font-weight:700; font-size:13px; cursor:pointer; box-shadow:var(--shadow-sm);">
+                        <i class="fas fa-plus"></i> Upload File to <?php echo htmlspecialchars($sub); ?>
+                    </button>
+                </div>
+
                 <table class="file-table">
                     <thead>
                         <tr>
                             <th>File Name</th>
-                            <th>Category</th>
+                            <th>Subfolder</th>
+                            <th>Type</th>
                             <th>Date Uploaded</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
-                        <?php while ($f = $files->fetch_assoc()): ?>
+                        <?php if ($files && $files->num_rows > 0): ?>
+                            <?php while ($f = $files->fetch_assoc()): ?>
+                                <tr>
+                                    <td style="font-weight:600; color:var(--navy);"><?php echo htmlspecialchars($f['file_name']); ?></td>
+                                    <td><?php echo htmlspecialchars($f['subfolder']); ?></td>
+                                    <td><?php echo htmlspecialchars($f['file_type'] ?? ''); ?></td>
+                                    <td><?php echo !empty($f['upload_date']) ? date('d M Y', strtotime($f['upload_date'])) : '-'; ?></td>
+                                    <td>
+                                        <?php if (($f['status'] ?? 'Internal') !== 'Released'): ?>
+                                            <a href="#" onclick="confirmAction('share', '<?= intval($f['id']) ?>', '<?= htmlspecialchars($cid, ENT_QUOTES) ?>', '<?= htmlspecialchars($sub, ENT_QUOTES) ?>')" class="btn btn-share">
+                                                <i class="fas fa-share-square"></i> Share
+                                            </a>
+                                        <?php else: ?>
+                                            <a href="#" onclick="confirmAction('unshare', '<?= intval($f['id']) ?>', '<?= htmlspecialchars($cid, ENT_QUOTES) ?>', '<?= htmlspecialchars($sub, ENT_QUOTES) ?>')" class="btn btn-shared" style="background:#f59e0b; color:white;">
+                                                <i class="fas fa-eye-slash"></i> Recall
+                                            </a>
+                                        <?php endif; ?>
+
+                                        <a href="<?= htmlspecialchars($f['file_path']) ?>" target="_blank" class="btn btn-view">View</a>
+
+                                        <a href="#" onclick="confirmAction('delete', '<?= intval($f['id']) ?>', '<?= htmlspecialchars($cid, ENT_QUOTES) ?>', '<?= htmlspecialchars($sub, ENT_QUOTES) ?>')" class="btn btn-del">
+                                            <i class="fas fa-trash"></i> Delete
+                                        </a>
+                                    </td>
+                                </tr>
+                            <?php endwhile; ?>
+                        <?php else: ?>
                             <tr>
-                                <td style="font-weight:600; color:var(--navy);"><?php echo htmlspecialchars($f['file_name']); ?></td>
-                                <td><?php echo htmlspecialchars($f['file_type']); ?></td>
-                                <td><?php echo date('d M Y', strtotime($f['upload_date'])); ?></td>
-                                <td>
-                                    <?php if ($f['status'] == 'Internal'): ?>
-                                        <a href="#" onclick="confirmAction('share', '<?= intval($f['id']) ?>', '<?= htmlspecialchars($cid, ENT_QUOTES) ?>')" class="btn btn-share">
-                                            <i class="fas fa-share-square"></i> Share
-                                        </a>
-                                    <?php else: ?>
-                                        <a href="#" onclick="confirmAction('unshare', '<?= intval($f['id']) ?>', '<?= htmlspecialchars($cid, ENT_QUOTES) ?>')" class="btn btn-shared" style="background:#f59e0b; color:white;">
-                                            <i class="fas fa-eye-slash"></i> Recall
-                                        </a>
-                                    <?php endif; ?>
-
-                                    <a href="<?= htmlspecialchars($f['file_path']) ?>" target="_blank" class="btn btn-view">View</a>
-
-                                    <a href="#" onclick="confirmAction('delete', '<?= intval($f['id']) ?>', '<?= htmlspecialchars($cid, ENT_QUOTES) ?>')" class="btn btn-del">
-                                        <i class="fas fa-trash"></i> Delete
-                                    </a>
+                                <td colspan="5" style="text-align:center; padding:26px; color:var(--text-muted); font-weight:600;">
+                                    No files in <strong><?php echo htmlspecialchars($sub); ?></strong> yet. Click "Upload File" above to add files here.
                                 </td>
                             </tr>
-                        <?php endwhile; ?>
+                        <?php endif; ?>
                     </tbody>
                 </table>
+                <?php if ($stmtFiles) $stmtFiles->close(); ?>
             <?php endif; ?>
         </div>
     </div>
 
+    <!-- Create Subfolder Modal -->
+    <div id="subfolderModal" class="modal" style="display:none; position:fixed; z-index:1000; left:0; top:0; width:100%; height:100%; background:rgba(15, 23, 42, 0.5); backdrop-filter:blur(4px);">
+        <div class="modal-content" style="background:white; margin:10% auto; padding:28px; width:90%; max-width:420px; border-radius:20px; box-shadow: var(--shadow-lg); border:1px solid var(--border);">
+            <h3 style="margin-top:0; color:var(--navy); font-weight:800;">Create Subfolder</h3>
+            <form method="POST">
+                <input type="hidden" name="client_id" id="sub_modal_client_id">
+                <div style="margin-bottom:18px;">
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Subfolder Name:</label>
+                    <input type="text" name="subfolder_name" placeholder="e.g. GST, ITR, FY 2025-26" required style="width:100%; padding:10px 12px; margin-top:6px; border:1.5px solid var(--border); border-radius:10px; background:#f8fafc; font-family:inherit; box-sizing:border-box;">
+                </div>
+                <button type="submit" name="create_subfolder" style="background:var(--navy); color:white; border:none; padding:12px; width:100%; border-radius:10px; font-family:inherit; font-weight:700; cursor:pointer;">Create Subfolder</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Upload Files Modal -->
     <div id="uploadModal" class="modal" style="display:none; position:fixed; z-index:1000; left:0; top:0; width:100%; height:100%; background:rgba(15, 23, 42, 0.5); backdrop-filter:blur(4px);">
         <div class="modal-content" style="background:white; margin:10% auto; padding:28px; width:90%; max-width:420px; border-radius:20px; box-shadow: var(--shadow-lg); border:1px solid var(--border);">
             <h3 style="margin-top:0; color:var(--navy); font-weight:800;">Upload New Files</h3>
             <form method="POST" enctype="multipart/form-data">
                 <input type="hidden" name="client_id" id="modal_client_id">
+                <input type="hidden" name="subfolder" id="modal_subfolder">
                 <div style="margin-bottom:15px;">
-                    <label style="display:block; font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Document Category:</label>
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Target Subfolder:</label>
+                    <div id="modal_subfolder_label" style="margin-top:6px; padding:10px 12px; border:1.5px solid var(--border); border-radius:10px; background:#f8fafc; font-weight:700; color:var(--navy); font-size:13px;"></div>
+                </div>
+                <div style="margin-bottom:15px;">
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Document Type:</label>
                     <input type="text" name="doc_type" placeholder="e.g. GST, ITR, PAN" required style="width:100%; padding:10px 12px; margin-top:6px; border:1.5px solid var(--border); border-radius:10px; background:#f8fafc; font-family:inherit; box-sizing:border-box;">
                 </div>
                 <div style="margin-bottom:18px;">
                     <label style="display:block; font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Select Files:</label>
                     <input type="file" name="files[]" multiple required style="width:100%; padding:8px 0; margin-top:4px; font-family:inherit;">
                 </div>
-                <button type="submit" name="upload_doc" style="background:var(--navy); color:white; border:none; padding:12px; width:100%; border-radius:10px; font-family:inherit; font-weight:700; cursor:pointer;">Save Files to Vault</button>
+                <button type="submit" name="upload_doc" style="background:var(--navy); color:white; border:none; padding:12px; width:100%; border-radius:10px; font-family:inherit; font-weight:700; cursor:pointer;">Save Files to Subfolder</button>
             </form>
         </div>
     </div>
 
     <script>
-        // Live Clock
         function updateClock() {
             const now = new Date();
             const dateEl = document.getElementById('liveDate');
@@ -840,6 +1085,7 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
 
         function filterClients() {
             let input = document.getElementById('clientSearch');
+            if (!input) return;
             let filter = input.value.toUpperCase();
             let grid = document.querySelector('.folder-grid');
             if (!grid) return;
@@ -855,16 +1101,26 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
             }
         }
 
-        function openUploadModal(id) {
+        function openSubfolderModal(clientId) {
+            document.getElementById('sub_modal_client_id').value = clientId;
+            document.getElementById('subfolderModal').style.display = 'block';
+        }
+
+        function openUploadModal(id, sub) {
             document.getElementById('modal_client_id').value = id;
+            document.getElementById('modal_subfolder').value = sub || '';
+            document.getElementById('modal_subfolder_label').textContent = sub || 'Main Folder';
             document.getElementById('uploadModal').style.display = 'block';
         }
 
-        // Close modal if user clicks the background overlay
         window.onclick = function(event) {
-            const modal = document.getElementById('uploadModal');
-            if (event.target == modal) {
-                modal.style.display = 'none';
+            const uploadModal = document.getElementById('uploadModal');
+            const subfolderModal = document.getElementById('subfolderModal');
+            if (event.target == uploadModal) {
+                uploadModal.style.display = 'none';
+            }
+            if (event.target == subfolderModal) {
+                subfolderModal.style.display = 'none';
             }
         }
 
@@ -872,13 +1128,9 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
             const menu = document.getElementById(menuId);
             const chevron = document.getElementById(chevronId);
 
-            // Toggle the specific menu clicked
             menu.classList.toggle('show-menu');
-
-            // Rotate the specific arrow clicked
             if (chevron) chevron.classList.toggle('rotate-chevron');
 
-            // Optional: Close other menus when opening a new one
             const allMenus = document.querySelectorAll('.dropdown-content');
             const allChevrons = document.querySelectorAll('.fa-chevron-down');
 
@@ -891,7 +1143,7 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
             });
         }
 
-        function confirmAction(action, fileId, clientId) {
+        function confirmAction(action, fileId, clientId, sub) {
             let messages = {
                 'share': "Are you sure you want to release this document to the client?",
                 'unshare': "Are you sure you want to recall this document? It will no longer be visible to the client.",
@@ -899,7 +1151,11 @@ if (isset($_GET['action']) && isset($_GET['file_id']) && isset($_GET['cid'])) {
             };
 
             if (confirm(messages[action])) {
-                window.location.href = `?cid=${encodeURIComponent(clientId)}&file_id=${encodeURIComponent(fileId)}&action=${encodeURIComponent(action)}`;
+                let url = `?cid=${encodeURIComponent(clientId)}&file_id=${encodeURIComponent(fileId)}&action=${encodeURIComponent(action)}`;
+                if (sub) {
+                    url += `&sub=${encodeURIComponent(sub)}`;
+                }
+                window.location.href = url;
             }
         }
     </script>

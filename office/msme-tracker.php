@@ -1411,19 +1411,21 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
         </div>
 
         <a href="manage-employees.php"><i class="fas fa-user-tie"></i> Manage Employees</a>
+        <div class="sidebar-nav-title" style="margin-top:15px;">Compliance &amp; Trackers</div>
         <a href="gst-compliance.php"><i class="fas fa-file-invoice-dollar"></i> GST Compliance</a>
+        <a href="gst-tracker.php"><i class="fas fa-file-invoice-dollar"></i> GST Clients</a>
         <a href="itr-tracker.php"><i class="fas fa-receipt"></i> ITR Compliance</a>
         <a href="msme-tracker.php?yr=<?php echo urlencode($selectedYear); ?>" class="active"><i class="fas fa-industry"></i> MSME Clients</a>
         <a href="all-messages.php"><i class="fas fa-inbox"></i> Web Inbox</a>
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
 
-    <!-- Main Workspace -->
+        <!-- Main Workspace -->
     <div class="main">
         <header class="admin-top-bar">
             <div class="brand-section">
                 <h1>MSME Clients Tracker</h1>
-                <div class="welcome-text">Showing <?php echo htmlspecialchars($selectedYear === 'ALL' ? 'All Years (Descending Order)' : 'Year ' . $selectedYear); ?> &bull; <?php echo (int)$totalRecords; ?> Record(s)</div>
+                <div class="welcome-text">All MSME Clients &bull; <?php echo (int)$totalRecords; ?> Record(s)</div>
             </div>
 
             <div class="header-right-group">
@@ -1491,26 +1493,14 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                 </button>
             </div>
 
-            <!-- Year Selector, Search & Actions Toolbar -->
+            <!-- Search & Actions Toolbar -->
             <div class="toolbar-card">
-                <form method="get" style="display:flex; align-items:center; gap:8px; margin:0;">
-                    <label for="yrSelect" style="font-size:12px; font-weight:700; color:var(--navy);">Year:</label>
-                    <select id="yrSelect" name="yr" class="year-select" onchange="this.form.submit()">
-                        <option value="ALL" <?php echo $selectedYear === 'ALL' ? 'selected' : ''; ?>>All Years</option>
-                        <?php foreach ($yearList as $yrOpt): ?>
-                            <option value="<?php echo htmlspecialchars($yrOpt); ?>" <?php echo $yrOpt === $selectedYear ? 'selected' : ''; ?>>
-                                <?php echo htmlspecialchars($yrOpt); ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </form>
-
                 <div class="search-wrapper">
                     <i class="fas fa-search"></i>
-                    <input type="text" id="tableSearch" class="search-input" placeholder="Search Sl No., Name, Trade Name, Registration No, Email, Mobile, or Year..." oninput="filterRows()">
+                    <input type="text" id="tableSearch" class="search-input" placeholder="Search Sl No., Name, Trade Name, Registration No, Email, Mobile, or Remarks..." oninput="filterRows()">
                 </div>
 
-                <a href="msme-tracker.php?yr=<?php echo urlencode($selectedYear); ?>&download_msme=1" class="btn-export">
+                <a href="msme-tracker.php?download_msme=1" class="btn-export">
                     <i class="fas fa-file-excel"></i> Export CSV
                 </a>
 
@@ -1522,7 +1512,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             <!-- CSV / Excel (.xlsx) Import Bar -->
             <form method="post" enctype="multipart/form-data" id="importForm">
                 <input type="hidden" name="import_msme_csv" value="1">
-                <input type="hidden" name="return_ay" value="<?php echo htmlspecialchars($modalDefaultYear); ?>">
                 <div id="importDropZone" class="import-bar">
                     <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                         <i class="fas fa-file-import" style="font-size:18px; color:var(--navy);"></i>
@@ -1547,7 +1536,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                 <th>Reg: <?php echo (int)$udyamCount; ?> (<?php echo htmlspecialchars($udyamPct); ?>%)</th>
                                 <th>Emails: <?php echo (int)$emailCount; ?> (<?php echo htmlspecialchars($emailPct); ?>%)</th>
                                 <th>Mobiles: <?php echo (int)$mobileCount; ?> (<?php echo htmlspecialchars($mobilePct); ?>%)</th>
-                                <th><?php echo htmlspecialchars($selectedYear === 'ALL' ? 'All Years' : $selectedYear); ?></th>
                                 <th>Full: <?php echo (int)$completeProfileCount; ?> (<?php echo htmlspecialchars($completePct); ?>%)</th>
                                 <th>Actions</th>
                             </tr>
@@ -1558,7 +1546,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                 <th>REGISTRATION NO</th>
                                 <th>EMAIL ID</th>
                                 <th>MOBILE</th>
-                                <th>YEAR</th>
                                 <th>Remarks</th>
                                 <th>Actions</th>
                             </tr>
@@ -1566,8 +1553,8 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                         <tbody>
                             <?php if (empty($records)): ?>
                                 <tr>
-                                    <td colspan="9" style="text-align:center; padding:28px; color:var(--text-muted); font-weight:600;">
-                                        No MSME records in the database for <?php echo htmlspecialchars($selectedYear === 'ALL' ? 'any year' : $selectedYear); ?>. Upload a CSV/XLSX file above to populate.
+                                    <td colspan="8" style="text-align:center; padding:28px; color:var(--text-muted); font-weight:600;">
+                                        No MSME records in the database yet. Upload a CSV/XLSX file above to populate.
                                     </td>
                                 </tr>
                             <?php else: ?>
@@ -1576,7 +1563,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                     $searchHaystack = strtolower(implode(' ', [
                                         $rec['sl_no'], $rec['client_name'], $rec['trade_name'],
                                         $rec['registration_no'], $rec['email_id'], $rec['mobile_no'],
-                                        $rec['return_ay'], $rec['notes_remarks']
+                                        $rec['notes_remarks']
                                     ]));
                                     ?>
                                     <tr class="msme-data-row" data-search="<?php echo htmlspecialchars($searchHaystack); ?>">
@@ -1606,7 +1593,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                                 <span class="pill-badge pill-missing">Missing</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td><strong><?php echo htmlspecialchars($rec['return_ay']); ?></strong></td>
                                         <td><?php echo htmlspecialchars($rec['notes_remarks']); ?></td>
                                         <td>
                                             <div class="action-group">
@@ -1616,7 +1602,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                                 <form method="post" style="margin:0;" onsubmit="return confirm('Delete this MSME client record permanently?');">
                                                     <input type="hidden" name="delete_row" value="1">
                                                     <input type="hidden" name="delete_id" value="<?php echo (int)$rec['id']; ?>">
-                                                    <input type="hidden" name="return_ay" value="<?php echo htmlspecialchars($selectedYear); ?>">
                                                     <button type="submit" class="action-delete-btn">
                                                         <i class="fas fa-trash"></i> Delete
                                                     </button>
@@ -1654,7 +1639,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                             <th>REGISTRATION NO</th>
                             <th>EMAIL ID</th>
                             <th>MOBILE</th>
-                            <th>YEAR</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -1702,16 +1686,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                         <label>MOBILE</label>
                         <input type="text" name="mobile_no" id="f_mobile_no">
                     </div>
-                    <div class="form-group">
-                        <label>YEAR</label>
-                        <input type="text" name="return_ay" id="f_return_ay" list="yearSuggestions" value="<?php echo htmlspecialchars($modalDefaultYear); ?>">
-                        <datalist id="yearSuggestions">
-                            <?php foreach ($yearList as $yrOpt): ?>
-                                <option value="<?php echo htmlspecialchars($yrOpt); ?>"></option>
-                            <?php endforeach; ?>
-                        </datalist>
-                    </div>
-                    <div class="form-group">
+                    <div class="form-group" style="grid-column: span 3;">
                         <label>Remarks</label>
                         <input type="text" name="notes_remarks" id="f_notes_remarks">
                     </div>
@@ -1724,7 +1699,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
 
     <script>
         const MSME_RECORDS = <?php echo $recordsJson; ?>;
-        const MODAL_DEFAULT_YEAR = <?php echo $modalDefaultYearJson; ?>;
         let currentSummaryMode = 'all';
 
         function escapeHtml(str) {
@@ -1826,7 +1800,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             }
 
             const rows = filtered.filter(r => (
-                !q || [r.sl_no, r.client_name, r.trade_name, r.registration_no, r.email_id, r.mobile_no, r.return_ay].join(' ').toLowerCase().includes(q)
+                !q || [r.sl_no, r.client_name, r.trade_name, r.registration_no, r.email_id, r.mobile_no, r.notes_remarks].join(' ').toLowerCase().includes(q)
             ));
 
             if (pillsEl) {
@@ -1837,7 +1811,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             }
 
             if (!rows.length) {
-                tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:20px; color:#64748b;">No matching MSME records.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:20px; color:#64748b;">No matching MSME records.</td></tr>`;
                 return;
             }
 
@@ -1849,7 +1823,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                     <td>${r.registration_no ? `<span class="udyam-chip">${escapeHtml(r.registration_no)}</span>` : '<span class="pill-badge pill-missing">Missing</span>'}</td>
                     <td>${r.email_id ? escapeHtml(r.email_id) : '<span class="pill-badge pill-missing">Missing</span>'}</td>
                     <td>${r.mobile_no ? `<strong>${escapeHtml(r.mobile_no)}</strong>` : '<span class="pill-badge pill-missing">Missing</span>'}</td>
-                    <td><strong>${escapeHtml(r.return_ay)}</strong></td>
                     <td>${rowActionsHtml(r.id)}</td>
                 </tr>
             `).join('');
@@ -1864,7 +1837,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
             });
-            document.getElementById('f_return_ay').value = MODAL_DEFAULT_YEAR;
             document.getElementById('msmeModal')?.classList.add('open');
         }
 
@@ -1882,7 +1854,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             document.getElementById('f_registration_no').value = r.registration_no || '';
             document.getElementById('f_email_id').value = r.email_id || '';
             document.getElementById('f_mobile_no').value = r.mobile_no || '';
-            document.getElementById('f_return_ay').value = r.return_ay || MODAL_DEFAULT_YEAR;
             document.getElementById('f_notes_remarks').value = r.notes_remarks || '';
 
             document.getElementById('msmeModal')?.classList.add('open');
@@ -1900,6 +1871,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             if (e.target === this) closeMsmeModal();
         });
     </script>
+
 </body>
 
 </html>

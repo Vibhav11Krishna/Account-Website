@@ -40,7 +40,6 @@ if (isset($conn) && $conn instanceof mysqli) {
     $conn->query("CREATE TABLE IF NOT EXISTS `gst_client_records` (
         `id` INT(11) NOT NULL AUTO_INCREMENT,
         `record_code` VARCHAR(32) DEFAULT NULL,
-        `return_ay` VARCHAR(20) NOT NULL DEFAULT '2026-27',
         `sl_no` VARCHAR(32) DEFAULT NULL,
         `client_name` VARCHAR(255) NOT NULL DEFAULT '',
         `trade_name` VARCHAR(255) NOT NULL DEFAULT '',
@@ -61,7 +60,6 @@ if (isset($conn) && $conn instanceof mysqli) {
         `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         PRIMARY KEY (`id`),
-        KEY `idx_return_ay` (`return_ay`),
         KEY `idx_gstin` (`gstin`),
         KEY `idx_trn_no` (`trn_no`),
         KEY `idx_arn_no` (`arn_no`),
@@ -87,31 +85,6 @@ function cleanUtf8($val): string {
         }
     }
     return trim($val);
-}
-
-function normalizeYear(string $raw, string $fallback = '2026-27'): string {
-    $val = strtoupper(cleanUtf8($raw));
-    if ($val === 'ALL') {
-        return 'ALL';
-    }
-    if (preg_match('/^(20\d{2})\s*[-–\/]\s*(\d{2})$/', $val, $m)) {
-        return $m[1] . '-' . $m[2];
-    }
-    if (preg_match('/^(20\d{2})\s*[-–\/]\s*(20\d{2})$/', $val, $m)) {
-        return $m[1] . '-' . substr($m[2], -2);
-    }
-    if (preg_match('/^(\d{2})\s*[-–\/]\s*(\d{2})$/', $val, $m)) {
-        return '20' . $m[1] . '-' . $m[2];
-    }
-    if (preg_match('/^(20\d{2})$/', $val, $m)) {
-        $yr = (int)$m[1];
-        return sprintf('%d-%02d', $yr, ($yr + 1) % 100);
-    }
-    if (preg_match('/^(\d{2})$/', $val, $m)) {
-        $yr = 2000 + (int)$m[1];
-        return sprintf('%d-%02d', $yr, ($yr + 1) % 100);
-    }
-    return $fallback;
 }
 
 function normalizeHeader(string $h): string {
@@ -219,59 +192,40 @@ function readSpreadsheetRows(string $filePath, string $ext): array {
     return $rows;
 }
 
-function redirectWithFlash(string $yr, string $success = '', string $error = ''): void {
+function redirectWithFlash(string $success = '', string $error = ''): void {
     if ($success !== '') {
         $_SESSION['gst_flash_success'] = $success;
     }
     if ($error !== '') {
         $_SESSION['gst_flash_error'] = $error;
     }
-    header("Location: gst-tracker.php?yr=" . urlencode($yr));
+    header("Location: gst-tracker.php");
     exit();
 }
-
-$defaultYearsDesc = ['2027-28', '2026-27', '2025-26', '2024-25'];
-$selectedYear = normalizeYear((string)($_GET['yr'] ?? ($_GET['ay'] ?? ($_POST['return_ay'] ?? 'ALL'))), 'ALL');
 
 $flashSuccess = (string)($_SESSION['gst_flash_success'] ?? '');
 $flashError   = (string)($_SESSION['gst_flash_error'] ?? '');
 unset($_SESSION['gst_flash_success'], $_SESSION['gst_flash_error']);
 
-// Export CSV for Selected Year or All Years (sorted Year descending)
+// Export CSV
 if (isset($_GET['download_gst']) && $_GET['download_gst'] === '1') {
     $exportRows = [];
     if (isset($conn) && $conn instanceof mysqli) {
-        if ($selectedYear === 'ALL') {
-            $resExp = $conn->query("SELECT * FROM `gst_client_records` ORDER BY `return_ay` DESC, `id` ASC");
-            if ($resExp) {
-                while ($r = $resExp->fetch_assoc()) {
-                    $exportRows[] = $r;
-                }
-            }
-        } else {
-            $stmtExp = $conn->prepare("SELECT * FROM `gst_client_records` WHERE `return_ay` = ? ORDER BY `id` ASC");
-            if ($stmtExp) {
-                $stmtExp->bind_param("s", $selectedYear);
-                $stmtExp->execute();
-                $resExp = $stmtExp->get_result();
-                if ($resExp) {
-                    while ($r = $resExp->fetch_assoc()) {
-                        $exportRows[] = $r;
-                    }
-                }
-                $stmtExp->close();
+        $resExp = $conn->query("SELECT * FROM `gst_client_records` ORDER BY `id` ASC");
+        if ($resExp) {
+            while ($r = $resExp->fetch_assoc()) {
+                $exportRows[] = $r;
             }
         }
     }
 
-    $fileLabel = $selectedYear === 'ALL' ? 'all_years_desc' : preg_replace('/[^a-zA-Z0-9_-]/', '', $selectedYear);
     header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="gst_clients_' . $fileLabel . '.csv"');
+    header('Content-Disposition: attachment; filename="gst_clients_all.csv"');
     $out = fopen('php://output', 'w');
     fputcsv($out, [
         'Sl No.', 'NAME', 'TRADE NAME', 'APPL. DATE', 'TRN NO', 'ARN NO',
         'EMAIL ID', 'MOBILE NO.', 'GSTIN', 'TYPE', '14A App.',
-        'ID', 'Password', 'EWAY BILL', 'PASSWORD2', 'YEAR', 'Remarks'
+        'ID', 'Password', 'EWAY BILL', 'PASSWORD2', 'Remarks'
     ]);
     foreach ($exportRows as $r) {
         fputcsv($out, [
@@ -290,7 +244,6 @@ if (isset($_GET['download_gst']) && $_GET['download_gst'] === '1') {
             $r['portal_password'] ?? '',
             $r['eway_bill'] ?? '',
             $r['password_2'] ?? '',
-            $r['return_ay'] ?? '',
             $r['notes_remarks'] ?? '',
         ]);
     }
@@ -307,18 +260,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['delete_row'] ?? '') === '1
             $stmtDel->bind_param("i", $delId);
             if ($stmtDel->execute() && $stmtDel->affected_rows > 0) {
                 $stmtDel->close();
-                redirectWithFlash($selectedYear, "Deleted GST client record #{$delId}.");
+                redirectWithFlash("Deleted GST client record #{$delId}.");
             }
             $stmtDel->close();
         }
-        redirectWithFlash($selectedYear, '', "Could not delete record #{$delId}.");
+        redirectWithFlash('', "Could not delete record #{$delId}.");
     }
 }
 
 // Add Row Manually
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['add_manual_row'] ?? '') === '1' && isset($conn) && $conn instanceof mysqli) {
-    $fallbackYr = $selectedYear === 'ALL' ? '2026-27' : $selectedYear;
-    $rowYr      = normalizeYear((string)($_POST['return_ay'] ?? $fallbackYr), $fallbackYr);
     $slNo       = cleanUtf8($_POST['sl_no'] ?? '');
     $name       = strtoupper(cleanUtf8($_POST['client_name'] ?? ''));
     $tradeName  = strtoupper(cleanUtf8($_POST['trade_name'] ?? ''));
@@ -342,51 +293,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['add_manual_row'] ?? '') ==
         $gstin !== '' || $gstType !== '' || $app14a !== '' || $portalId !== '' ||
         $portalPwd !== '' || $ewayBill !== '' || $password2 !== '' || $notes !== ''
     );
-    $targetYr = $selectedYear === 'ALL' ? 'ALL' : $rowYr;
 
     if (!$hasVal) {
-        redirectWithFlash($targetYr, '', "Enter at least one field before saving.");
+        redirectWithFlash('', "Enter at least one field before saving.");
     } else {
         $stmtIns = $conn->prepare("
             INSERT INTO `gst_client_records`
-            (`return_ay`, `sl_no`, `client_name`, `trade_name`, `appl_date`, `trn_no`, `arn_no`,
+            (`sl_no`, `client_name`, `trade_name`, `appl_date`, `trn_no`, `arn_no`,
              `email_id`, `mobile_no`, `gstin`, `gst_type`, `app_14a`, `portal_id`,
              `portal_password`, `eway_bill`, `password_2`, `notes_remarks`, `created_by`)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
         if ($stmtIns) {
             $stmtIns->bind_param(
-                "ssssssssssssssssss",
-                $rowYr, $slNo, $name, $tradeName, $applDate, $trnNo, $arnNo,
+                "sssssssssssssssss",
+                $slNo, $name, $tradeName, $applDate, $trnNo, $arnNo,
                 $emailId, $mobileNo, $gstin, $gstType, $app14a, $portalId,
                 $portalPwd, $ewayBill, $password2, $notes, $adminName
             );
             if ($stmtIns->execute()) {
                 $stmtIns->close();
-                redirectWithFlash($targetYr, "Saved GST client record for {$rowYr}.");
+                redirectWithFlash("Saved GST client record.");
             }
             $errMsg = $stmtIns->error;
             $stmtIns->close();
-            redirectWithFlash($targetYr, '', "Could not save entry: " . htmlspecialchars($errMsg));
+            redirectWithFlash('', "Could not save entry: " . htmlspecialchars($errMsg));
         }
     }
 }
 
-// Import CSV / XLSX File (supports year column or selected year)
+// Import CSV / XLSX File
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['import_gst_csv'] ?? '') === '1' && isset($conn) && $conn instanceof mysqli) {
-    $fallbackYr = $selectedYear === 'ALL' ? '2026-27' : $selectedYear;
-    $impYr = normalizeYear((string)($_POST['return_ay'] ?? $fallbackYr), $fallbackYr);
-    $targetYr = $selectedYear === 'ALL' ? 'ALL' : $impYr;
-
     if (!isset($_FILES['sheet_file']) || ($_FILES['sheet_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-        redirectWithFlash($targetYr, '', "Please choose or drop a valid CSV or Excel (.xlsx) file to import.");
+        redirectWithFlash('', "Please choose or drop a valid CSV or Excel (.xlsx) file to import.");
     } else {
         $tmpPath = (string)$_FILES['sheet_file']['tmp_name'];
         $origName = (string)$_FILES['sheet_file']['name'];
         $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
 
         if (!in_array($ext, ['csv', 'txt', 'xlsx'], true)) {
-            redirectWithFlash($targetYr, '', "Only .csv and .xlsx files are allowed for import.");
+            redirectWithFlash('', "Only .csv and .xlsx files are allowed for import.");
         } else {
             try {
                 $allRows = readSpreadsheetRows($tmpPath, $ext);
@@ -406,7 +352,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['import_gst_csv'] ?? '') ==
                     'portal_password' => 12,
                     'eway_bill'       => 13,
                     'password_2'      => 14,
-                    'return_ay'       => -1,
                     'notes_remarks'   => -1,
                 ];
 
@@ -415,10 +360,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['import_gst_csv'] ?? '') ==
 
                 $stmtImp = $conn->prepare("
                     INSERT INTO `gst_client_records`
-                    (`return_ay`, `sl_no`, `client_name`, `trade_name`, `appl_date`, `trn_no`, `arn_no`,
+                    (`sl_no`, `client_name`, `trade_name`, `appl_date`, `trn_no`, `arn_no`,
                      `email_id`, `mobile_no`, `gstin`, `gst_type`, `app_14a`, `portal_id`,
                      `portal_password`, `eway_bill`, `password_2`, `notes_remarks`, `created_by`)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ");
 
                 foreach ($allRows as $cols) {
@@ -466,8 +411,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['import_gst_csv'] ?? '') ==
                                     $colMap['eway_bill'] = $idx;
                                 } elseif (in_array($key, ['password2', 'password_2', 'pwd2'], true)) {
                                     $colMap['password_2'] = $idx;
-                                } elseif (in_array($key, ['year', 'fy', 'ay', 'financial_year', 'assessment_year', 'return_ay'], true)) {
-                                    $colMap['return_ay'] = $idx;
                                 } elseif (in_array($key, ['remarks', 'notes', 'note'], true)) {
                                     $colMap['notes_remarks'] = $idx;
                                 }
@@ -492,10 +435,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['import_gst_csv'] ?? '') ==
                     $portalPwd  = $getC('portal_password');
                     $ewayBill   = $getC('eway_bill');
                     $password2  = $getC('password_2');
-                    $rawYearCol = $getC('return_ay');
                     $notes      = $getC('notes_remarks');
-
-                    $derivedYr = $rawYearCol !== '' ? normalizeYear($rawYearCol, $impYr) : $impYr;
 
                     if (
                         $slNo === '' && $name === '' && $tradeName === '' && $applDate === '' &&
@@ -508,8 +448,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['import_gst_csv'] ?? '') ==
 
                     if ($stmtImp) {
                         $stmtImp->bind_param(
-                            "ssssssssssssssssss",
-                            $derivedYr, $slNo, $name, $tradeName, $applDate, $trnNo, $arnNo,
+                            "sssssssssssssssss",
+                            $slNo, $name, $tradeName, $applDate, $trnNo, $arnNo,
                             $emailId, $mobileNo, $gstin, $gstType, $app14a, $portalId,
                             $portalPwd, $ewayBill, $password2, $notes, $adminName
                         );
@@ -522,9 +462,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['import_gst_csv'] ?? '') ==
                 if ($stmtImp) {
                     $stmtImp->close();
                 }
-                redirectWithFlash($targetYr, "Imported {$insertedCount} GST client record(s) from {$origName}.");
+                redirectWithFlash("Imported {$insertedCount} GST client record(s) from {$origName}.");
             } catch (Throwable $ex) {
-                redirectWithFlash($targetYr, '', htmlspecialchars(cleanUtf8($ex->getMessage())));
+                redirectWithFlash('', htmlspecialchars(cleanUtf8($ex->getMessage())));
             }
         }
     }
@@ -532,9 +472,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['import_gst_csv'] ?? '') ==
 
 // Full Row Edit Save
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['add_manual_row'] ?? '') !== '1' && ($_POST['update_full_row'] ?? '') === '1' && isset($conn) && $conn instanceof mysqli) {
-    $fallbackYr = $selectedYear === 'ALL' ? '2026-27' : $selectedYear;
     $rowId      = (int)($_POST['row_id'] ?? 0);
-    $rowYr      = normalizeYear((string)($_POST['return_ay'] ?? $fallbackYr), $fallbackYr);
     $slNo       = cleanUtf8($_POST['sl_no'] ?? '');
     $name       = strtoupper(cleanUtf8($_POST['client_name'] ?? ''));
     $tradeName  = strtoupper(cleanUtf8($_POST['trade_name'] ?? ''));
@@ -555,7 +493,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['add_manual_row'] ?? '') !=
     if ($rowId > 0) {
         $stmtUpd = $conn->prepare("
             UPDATE `gst_client_records`
-            SET `return_ay` = ?, `sl_no` = ?, `client_name` = ?, `trade_name` = ?,
+            SET `sl_no` = ?, `client_name` = ?, `trade_name` = ?,
                 `appl_date` = ?, `trn_no` = ?, `arn_no` = ?, `email_id` = ?,
                 `mobile_no` = ?, `gstin` = ?, `gst_type` = ?, `app_14a` = ?,
                 `portal_id` = ?, `portal_password` = ?, `eway_bill` = ?,
@@ -565,101 +503,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['add_manual_row'] ?? '') !=
         ");
         if ($stmtUpd) {
             $stmtUpd->bind_param(
-                "sssssssssssssssssi",
-                $rowYr, $slNo, $name, $tradeName, $applDate, $trnNo, $arnNo,
+                "ssssssssssssssssi",
+                $slNo, $name, $tradeName, $applDate, $trnNo, $arnNo,
                 $emailId, $mobileNo, $gstin, $gstType, $app14a, $portalId,
                 $portalPwd, $ewayBill, $password2, $notes, $rowId
             );
             if ($stmtUpd->execute()) {
                 $stmtUpd->close();
-                redirectWithFlash($selectedYear, "Saved updated GST client record #{$rowId}.");
+                redirectWithFlash("Saved updated GST client record #{$rowId}.");
             }
             $errMsg = $stmtUpd->error;
             $stmtUpd->close();
-            redirectWithFlash($selectedYear, '', "Could not update row: " . htmlspecialchars($errMsg));
+            redirectWithFlash('', "Could not update row: " . htmlspecialchars($errMsg));
         }
     }
-}
-
-$yearOptionsSet = [];
-foreach ($defaultYearsDesc as $dy) {
-    $yearOptionsSet[$dy] = true;
-}
-if ($selectedYear !== 'ALL') {
-    $yearOptionsSet[$selectedYear] = true;
 }
 
 $records = [];
 if (isset($conn) && $conn instanceof mysqli) {
-    $yrRes = $conn->query("SELECT DISTINCT `return_ay` FROM `gst_client_records` WHERE `return_ay` != ''");
-    if ($yrRes) {
-        while ($rYr = $yrRes->fetch_assoc()) {
-            $norm = normalizeYear((string)($rYr['return_ay'] ?? ''), '');
-            if ($norm !== '' && $norm !== 'ALL') {
-                $yearOptionsSet[$norm] = true;
+    $resRec = $conn->query("SELECT * FROM `gst_client_records` ORDER BY `id` ASC");
+    if ($resRec) {
+        while ($row = $resRec->fetch_assoc()) {
+            $cleanRow = [];
+            foreach ($row as $k => $v) {
+                $cleanRow[$k] = cleanUtf8($v);
             }
-        }
-    }
-
-    if ($selectedYear === 'ALL') {
-        $resRec = $conn->query("SELECT * FROM `gst_client_records` ORDER BY `return_ay` DESC, `id` ASC");
-        if ($resRec) {
-            while ($row = $resRec->fetch_assoc()) {
-                $cleanRow = [];
-                foreach ($row as $k => $v) {
-                    $cleanRow[$k] = cleanUtf8($v);
-                }
-                $cleanRow['return_ay'] = normalizeYear($cleanRow['return_ay'], '2026-27');
-                $cleanRow['id'] = (int)($row['id'] ?? 0);
-                $records[] = $cleanRow;
-            }
-        }
-    } else {
-        $stmtRec = $conn->prepare("SELECT * FROM `gst_client_records` WHERE `return_ay` = ? ORDER BY `id` ASC");
-        if ($stmtRec) {
-            $stmtRec->bind_param("s", $selectedYear);
-            $stmtRec->execute();
-            $resRec = $stmtRec->get_result();
-            if ($resRec) {
-                while ($row = $resRec->fetch_assoc()) {
-                    $cleanRow = [];
-                    foreach ($row as $k => $v) {
-                        $cleanRow[$k] = cleanUtf8($v);
-                    }
-                    $cleanRow['return_ay'] = normalizeYear($cleanRow['return_ay'], $selectedYear);
-                    $cleanRow['id'] = (int)($row['id'] ?? 0);
-                    $records[] = $cleanRow;
-                }
-            }
-            $stmtRec->close();
+            $cleanRow['id'] = (int)($row['id'] ?? 0);
+            $records[] = $cleanRow;
         }
     }
 }
-
-$yearList = array_keys($yearOptionsSet);
-usort($yearList, static function (string $a, string $b): int {
-    $yrA = (int)substr($a, 0, 4);
-    $yrB = (int)substr($b, 0, 4);
-    if ($yrA !== $yrB) {
-        return $yrB <=> $yrA;
-    }
-    return strcmp($b, $a);
-});
-
-usort($records, static function (array $a, array $b): int {
-    $ayA = (string)($a['return_ay'] ?? '');
-    $ayB = (string)($b['return_ay'] ?? '');
-    $yrA = (int)substr($ayA, 0, 4);
-    $yrB = (int)substr($ayB, 0, 4);
-    if ($yrA !== $yrB) {
-        return $yrB <=> $yrA;
-    }
-    $cmp = strcmp($ayB, $ayA);
-    if ($cmp !== 0) {
-        return $cmp;
-    }
-    return ((int)($a['id'] ?? 0)) <=> ((int)($b['id'] ?? 0));
-});
 
 $totalRecords = count($records);
 $gstinCount = 0;
@@ -690,7 +563,6 @@ $gstinPct = $totalRecords > 0 ? number_format(($gstinCount / $totalRecords) * 10
 $trnArnPct = $totalRecords > 0 ? number_format(($trnArnCount / $totalRecords) * 100, 1) : '0.0';
 $portalPct = $totalRecords > 0 ? number_format(($portalCredCount / $totalRecords) * 100, 1) : '0.0';
 $ewayPct = $totalRecords > 0 ? number_format(($ewayBillCount / $totalRecords) * 100, 1) : '0.0';
-$modalDefaultYear = $selectedYear === 'ALL' ? '2026-27' : $selectedYear;
 
 $recordsJson = json_encode(
     $records,
@@ -699,15 +571,6 @@ $recordsJson = json_encode(
 );
 if (!is_string($recordsJson) || $recordsJson === '') {
     $recordsJson = '[]';
-}
-
-$modalDefaultYearJson = json_encode(
-    cleanUtf8($modalDefaultYear),
-    JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
-    | (defined('JSON_INVALID_UTF8_SUBSTITUTE') ? JSON_INVALID_UTF8_SUBSTITUTE : 0)
-);
-if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
-    $modalDefaultYearJson = '"2026-27"';
 }
 ?>
 <!DOCTYPE html>
@@ -1066,22 +929,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             margin-bottom: 20px;
         }
 
-        .year-select {
-            padding: 10px 14px;
-            border-radius: 10px;
-            border: 1.5px solid var(--border);
-            background: #f8fafc;
-            color: var(--navy);
-            font-family: inherit;
-            font-size: 13px;
-            font-weight: 700;
-            outline: none;
-            cursor: pointer;
-        }
-
-        .year-select:focus { border-color: var(--navy); background: #ffffff; }
-
-        .search-wrapper { position: relative; flex-grow: 1; min-width: 220px; }
+        .search-wrapper { position: relative; flex-grow: 1; min-width: 240px; }
 
         .search-wrapper i {
             position: absolute;
@@ -1235,7 +1083,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
         }
 
         .pill-badge { display: inline-block; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; }
-        .pill-ok { background: var(--success-bg); color: #047857; border: 1px solid #a7f3d0; }
         .pill-missing { background: var(--orange-glow); color: #b45309; border: 1px solid #fed7aa; }
 
         .action-group { display: inline-flex; align-items: center; gap: 6px; }
@@ -1517,8 +1364,9 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
         </div>
 
         <a href="manage-employees.php"><i class="fas fa-user-tie"></i> Manage Employees</a>
+        <div class="sidebar-nav-title" style="margin-top:15px;">Compliance &amp; Trackers</div>
         <a href="gst-compliance.php"><i class="fas fa-file-invoice-dollar"></i> GST Compliance</a>
-        <a href="gst-tracker.php?yr=<?php echo urlencode($selectedYear); ?>" class="active"><i class="fas fa-file-invoice-dollar"></i> GST Clients</a>
+        <a href="gst-tracker.php" class="active"><i class="fas fa-file-invoice-dollar"></i> GST Clients</a>
         <a href="itr-tracker.php"><i class="fas fa-receipt"></i> ITR Compliance</a>
         <a href="msme-tracker.php"><i class="fas fa-industry"></i> MSME Clients</a>
         <a href="all-messages.php"><i class="fas fa-inbox"></i> Web Inbox</a>
@@ -1530,7 +1378,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
         <header class="admin-top-bar">
             <div class="brand-section">
                 <h1>GST Clients Tracker</h1>
-                <div class="welcome-text">All-in-One Year-Wise &bull; <?php echo htmlspecialchars($selectedYear === 'ALL' ? 'All Years (Descending)' : 'Year ' . $selectedYear); ?> &bull; <?php echo (int)$totalRecords; ?> Client(s)</div>
+                <div class="welcome-text">All GST Clients &bull; <?php echo (int)$totalRecords; ?> Client(s)</div>
             </div>
 
             <div class="header-right-group">
@@ -1567,7 +1415,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                         <div class="metric-icon-box"><i class="fas fa-file-invoice-dollar"></i></div>
                     </div>
                     <h2><?php echo (int)$totalRecords; ?></h2>
-                    <div class="metric-sub"><i class="fas fa-external-link-alt"></i> <?php echo htmlspecialchars($selectedYear === 'ALL' ? 'All Years' : $selectedYear); ?></div>
+                    <div class="metric-sub"><i class="fas fa-external-link-alt"></i> All imported &amp; added rows</div>
                 </button>
 
                 <button type="button" class="metric-card card-active" onclick="openBoxModal('gstin')">
@@ -1607,26 +1455,14 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                 </button>
             </div>
 
-            <!-- Year Filter, Search & Actions Toolbar -->
+            <!-- Search & Actions Toolbar -->
             <div class="toolbar-card">
-                <form method="get" style="display:flex; align-items:center; gap:8px; margin:0;">
-                    <label for="yrSelect" style="font-size:12px; font-weight:700; color:var(--navy);">Year:</label>
-                    <select id="yrSelect" name="yr" class="year-select" onchange="this.form.submit()">
-                        <option value="ALL" <?php echo $selectedYear === 'ALL' ? 'selected' : ''; ?>>All Years</option>
-                        <?php foreach ($yearList as $yrOpt): ?>
-                            <option value="<?php echo htmlspecialchars($yrOpt); ?>" <?php echo $yrOpt === $selectedYear ? 'selected' : ''; ?>>
-                                <?php echo htmlspecialchars($yrOpt); ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </form>
-
                 <div class="search-wrapper">
                     <i class="fas fa-search"></i>
-                    <input type="text" id="tableSearch" class="search-input" placeholder="Search Name, Trade Name, TRN, ARN, GSTIN, Email, Mobile, Portal ID, or Year..." oninput="filterRows()">
+                    <input type="text" id="tableSearch" class="search-input" placeholder="Search Sl No., Name, Trade Name, TRN, ARN, GSTIN, Email, Mobile, or Portal ID..." oninput="filterRows()">
                 </div>
 
-                <a href="gst-tracker.php?yr=<?php echo urlencode($selectedYear); ?>&download_gst=1" class="btn-export">
+                <a href="gst-tracker.php?download_gst=1" class="btn-export">
                     <i class="fas fa-file-excel"></i> Export CSV
                 </a>
 
@@ -1638,7 +1474,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             <!-- CSV / Excel (.xlsx) Import Bar -->
             <form method="post" enctype="multipart/form-data" id="importForm">
                 <input type="hidden" name="import_gst_csv" value="1">
-                <input type="hidden" name="return_ay" value="<?php echo htmlspecialchars($modalDefaultYear); ?>">
                 <div id="importDropZone" class="import-bar">
                     <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                         <i class="fas fa-file-import" style="font-size:18px; color:var(--navy);"></i>
@@ -1672,7 +1507,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                 <th>Password</th>
                                 <th>E-Way: <?php echo (int)$ewayBillCount; ?></th>
                                 <th>Password2</th>
-                                <th><?php echo htmlspecialchars($selectedYear === 'ALL' ? 'All Years' : $selectedYear); ?></th>
                                 <th>Actions</th>
                             </tr>
                             <tr class="col-header-row">
@@ -1691,15 +1525,14 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                 <th>Password</th>
                                 <th>EWAY BILL</th>
                                 <th>PASSWORD2</th>
-                                <th>YEAR</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (empty($records)): ?>
                                 <tr>
-                                    <td colspan="17" style="text-align:center; padding:28px; color:var(--text-muted); font-weight:600;">
-                                        No GST client records in the database for <?php echo htmlspecialchars($selectedYear === 'ALL' ? 'any year' : $selectedYear); ?>. Click "Add GST Client" or upload a CSV/XLSX file.
+                                    <td colspan="16" style="text-align:center; padding:28px; color:var(--text-muted); font-weight:600;">
+                                        No GST client records in the database yet. Click "Add GST Client" or upload a CSV/XLSX file.
                                     </td>
                                 </tr>
                             <?php else: ?>
@@ -1710,7 +1543,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                         $rec['appl_date'], $rec['trn_no'], $rec['arn_no'],
                                         $rec['email_id'], $rec['mobile_no'], $rec['gstin'],
                                         $rec['gst_type'], $rec['app_14a'], $rec['portal_id'],
-                                        $rec['eway_bill'], $rec['return_ay'], $rec['notes_remarks']
+                                        $rec['eway_bill'], $rec['notes_remarks']
                                     ]));
                                     ?>
                                     <tr class="gst-data-row" data-search="<?php echo htmlspecialchars($searchHaystack); ?>">
@@ -1741,7 +1574,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                         <td><?php echo htmlspecialchars($rec['portal_password']); ?></td>
                                         <td><?php echo htmlspecialchars($rec['eway_bill']); ?></td>
                                         <td><?php echo htmlspecialchars($rec['password_2']); ?></td>
-                                        <td><strong><?php echo htmlspecialchars($rec['return_ay']); ?></strong></td>
                                         <td>
                                             <div class="action-group">
                                                 <button type="button" class="action-edit-btn" onclick="openEditModalById(<?php echo (int)$rec['id']; ?>)">
@@ -1750,7 +1582,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                                 <form method="post" style="margin:0;" onsubmit="return confirm('Delete this GST client record permanently?');">
                                                     <input type="hidden" name="delete_row" value="1">
                                                     <input type="hidden" name="delete_id" value="<?php echo (int)$rec['id']; ?>">
-                                                    <input type="hidden" name="return_ay" value="<?php echo htmlspecialchars($selectedYear); ?>">
                                                     <button type="submit" class="action-delete-btn">
                                                         <i class="fas fa-trash"></i> Delete
                                                     </button>
@@ -1790,7 +1621,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                             <th>TYPE</th>
                             <th>ID / Password</th>
                             <th>E-Way / Pass2</th>
-                            <th>YEAR</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -1874,16 +1704,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                         <label>PASSWORD2</label>
                         <input type="text" name="password_2" id="f_password_2">
                     </div>
-                    <div class="form-group">
-                        <label>YEAR (e.g. 24, 25, 26, 27 or 2026-27)</label>
-                        <input type="text" name="return_ay" id="f_return_ay" list="yearSuggestions" value="<?php echo htmlspecialchars($modalDefaultYear); ?>">
-                        <datalist id="yearSuggestions">
-                            <?php foreach ($yearList as $yrOpt): ?>
-                                <option value="<?php echo htmlspecialchars($yrOpt); ?>"></option>
-                            <?php endforeach; ?>
-                        </datalist>
-                    </div>
-                    <div class="form-group" style="grid-column: span 2;">
+                    <div class="form-group" style="grid-column: span 3;">
                         <label>Remarks / Notes</label>
                         <input type="text" name="notes_remarks" id="f_notes_remarks">
                     </div>
@@ -1896,7 +1717,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
 
     <script>
         const GST_RECORDS = <?php echo $recordsJson; ?>;
-        const MODAL_DEFAULT_YEAR = <?php echo $modalDefaultYearJson; ?>;
         let currentSummaryMode = 'all';
 
         function escapeHtml(str) {
@@ -2001,7 +1821,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             }
 
             const rows = filtered.filter(r => (
-                !q || [r.sl_no, r.client_name, r.trade_name, r.trn_no, r.arn_no, r.gstin, r.gst_type, r.portal_id, r.eway_bill, r.return_ay]
+                !q || [r.sl_no, r.client_name, r.trade_name, r.trn_no, r.arn_no, r.gstin, r.gst_type, r.portal_id, r.eway_bill]
                     .join(' ').toLowerCase().includes(q)
             ));
 
@@ -2013,7 +1833,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             }
 
             if (!rows.length) {
-                tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:20px; color:#64748b;">No matching GST records.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:20px; color:#64748b;">No matching GST records.</td></tr>`;
                 return;
             }
 
@@ -2031,7 +1851,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                         <td>${escapeHtml(r.gst_type)}</td>
                         <td>${escapeHtml(cred)}</td>
                         <td>${escapeHtml(eway)}</td>
-                        <td><strong>${escapeHtml(r.return_ay)}</strong></td>
                         <td>${rowActionsHtml(r.id)}</td>
                     </tr>
                 `;
@@ -2051,7 +1870,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
             });
-            document.getElementById('f_return_ay').value = MODAL_DEFAULT_YEAR;
             document.getElementById('gstModal')?.classList.add('open');
         }
 
@@ -2078,7 +1896,6 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             document.getElementById('f_portal_password').value = r.portal_password || '';
             document.getElementById('f_eway_bill').value = r.eway_bill || '';
             document.getElementById('f_password_2').value = r.password_2 || '';
-            document.getElementById('f_return_ay').value = r.return_ay || MODAL_DEFAULT_YEAR;
             document.getElementById('f_notes_remarks').value = r.notes_remarks || '';
 
             document.getElementById('gstModal')?.classList.add('open');
