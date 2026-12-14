@@ -946,6 +946,8 @@ $total_res = $conn->query("SELECT
         <a href="gst-tracker.php"><i class="fas fa-file-invoice-dollar"></i> GST Clients</a>
          <a href="itr-tracker.php"><i class="fas fa-receipt"></i> ITR Compliance</a>
          <a href="msme-tracker.php"><i class="fas fa-industry"></i> MSME Clients</a>
+          <a href="darpan-tracker.php"><i class="fas fa-handshake"></i> Darpan Clients</a>
+         <a href="gem-portal.php"><i class="fas fa-shopping-bag"></i> GeM Portal</a>
         <a href="all-messages.php"><i class="fas fa-inbox"></i> Web Inbox</a>
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
