@@ -1927,7 +1927,7 @@ if (isset($_POST['apply'])) {
 
       <div class="work-row">
         <div class="work-img">
-          <img src="assets/Consulting.jpg" alt="Consultation">
+          <img src="https://res.cloudinary.com/dqmkivr5i/image/upload/v1797853416/Consulting_gzfwiy.jpg" alt="Consultation">
         </div>
         <div class="work-content">
           <span class="step">01</span>
