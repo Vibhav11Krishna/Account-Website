@@ -7,7 +7,6 @@ if (!isset($_SESSION['user']) || $_SESSION['user']['role'] != 'admin') {
     exit();
 }
 
-
 $adminName = $_SESSION['user']['name'] ?? 'Admin Executive';
 $lookupId = isset($_SESSION['user']['id']) ? (int)$_SESSION['user']['id'] : 0;
 $lookupIdent = trim((string)($_SESSION['user']['identifier'] ?? ($_SESSION['user']['email'] ?? '')));
@@ -80,15 +79,30 @@ if (isset($_POST['toggle_status'])) {
     exit();
 }
 
-// 4. METRICS CALCULATION
-$total_res = $conn->query("SELECT 
-    COUNT(*) as total,
-    SUM(CASE WHEN expiry_date < CURDATE() THEN 1 ELSE 0 END) as expired,
-    SUM(CASE WHEN expiry_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY) THEN 1 ELSE 0 END) as expiring,
-    SUM(CASE WHEN expiry_date > DATE_ADD(CURDATE(), INTERVAL 30 DAY) THEN 1 ELSE 0 END) as active
-    FROM dsc_register")->fetch_assoc();
-?>
+// 4. METRICS & DATA BUCKETS FOR CLICKABLE SUMMARY BOXES
+$allRows = [];
+$expiredRows = [];
+$expiringRows = [];
+$activeRows = [];
 
+$today = strtotime(date('Y-m-d'));
+$thirtyDays = strtotime('+30 days', $today);
+
+$resAll = $conn->query("SELECT * FROM dsc_register ORDER BY id DESC");
+if ($resAll && $resAll->num_rows > 0) {
+    while ($row = $resAll->fetch_assoc()) {
+        $allRows[] = $row;
+        $expTs = strtotime($row['expiry_date']);
+        if ($expTs < $today) {
+            $expiredRows[] = $row;
+        } elseif ($expTs <= $thirtyDays) {
+            $expiringRows[] = $row;
+        } else {
+            $activeRows[] = $row;
+        }
+    }
+}
+?>
 <!DOCTYPE html>
 <html lang="en">
 
@@ -241,6 +255,7 @@ $total_res = $conn->query("SELECT
             font-size: 13px;
             color: #ffffff;
             font-weight: 600;
+            white-space: nowrap;
         }
 
         .profile-info span {
@@ -249,6 +264,7 @@ $total_res = $conn->query("SELECT
             font-weight: 600;
             text-transform: uppercase;
             letter-spacing: 0.5px;
+            white-space: nowrap;
         }
 
         .sidebar-nav-title {
@@ -456,6 +472,7 @@ $total_res = $conn->query("SELECT
             transition: all 0.3s;
             position: relative;
             overflow: hidden;
+            cursor: pointer;
         }
 
         .metric-card::before {
@@ -474,7 +491,7 @@ $total_res = $conn->query("SELECT
         .metric-card:hover {
             transform: translateY(-4px);
             box-shadow: var(--shadow-md);
-            border-color: #cbd5e1;
+            border-color: var(--orange);
         }
 
         .metric-header {
@@ -512,6 +529,13 @@ $total_res = $conn->query("SELECT
             color: var(--text-main);
             font-weight: 800;
             letter-spacing: -0.5px;
+        }
+
+        .metric-hint {
+            font-size: 11px;
+            color: var(--navy-light);
+            font-weight: 600;
+            margin-top: 6px;
         }
 
         /* ================= SEARCH & ACTION BAR ================= */
@@ -611,7 +635,7 @@ $total_res = $conn->query("SELECT
             border-radius: 20px;
             border: 1px solid var(--border);
             box-shadow: var(--shadow-sm);
-            overflow: hidden;
+            overflow-x: auto;
         }
 
         table {
@@ -621,7 +645,7 @@ $total_res = $conn->query("SELECT
 
         th {
             text-align: left;
-            padding: 15px 18px;
+            padding: 15px 16px;
             background: #f8fafc;
             color: var(--navy);
             font-size: 11.5px;
@@ -629,10 +653,11 @@ $total_res = $conn->query("SELECT
             letter-spacing: 0.6px;
             font-weight: 700;
             border-bottom: 1px solid var(--border);
+            white-space: nowrap;
         }
 
         td {
-            padding: 16px 18px;
+            padding: 15px 16px;
             border-bottom: 1px solid var(--border);
             font-size: 13.5px;
             vertical-align: middle;
@@ -664,6 +689,13 @@ $total_res = $conn->query("SELECT
             font-weight: 700;
         }
 
+        .remarks-cell {
+            max-width: 220px;
+            color: var(--text-muted);
+            font-size: 12.5px;
+            line-height: 1.4;
+        }
+
         .status-badge {
             padding: 6px 12px;
             border-radius: 20px;
@@ -675,6 +707,7 @@ $total_res = $conn->query("SELECT
             cursor: pointer;
             color: white;
             transition: transform 0.15s;
+            white-space: nowrap;
         }
 
         .status-badge:hover {
@@ -727,6 +760,7 @@ $total_res = $conn->query("SELECT
             justify-content: center;
             align-items: center;
             z-index: 1000;
+            padding: 20px;
         }
 
         .modal-content {
@@ -738,6 +772,12 @@ $total_res = $conn->query("SELECT
             box-shadow: var(--shadow-lg);
             border: 1px solid var(--border);
             animation: modalPop 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        .modal-content-wide {
+            max-width: 860px;
         }
 
         @keyframes modalPop {
@@ -849,6 +889,40 @@ $total_res = $conn->query("SELECT
             transform: translateY(-1px);
         }
 
+        .summary-list-wrap {
+            max-height: 430px;
+            overflow: auto;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+        }
+
+        .summary-modal-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12.5px;
+        }
+
+        .summary-modal-table th {
+            background: #f1f5f9;
+            color: var(--navy);
+            padding: 10px 12px;
+            position: sticky;
+            top: 0;
+        }
+
+        .summary-modal-table td {
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .summary-modal-table tr.summary-row {
+            cursor: pointer;
+        }
+
+        .summary-modal-table tr.summary-row:hover {
+            background: #fff7ed;
+        }
+
         @media (max-width: 1100px) {
             .metrics-grid {
                 grid-template-columns: 1fr;
@@ -861,7 +935,6 @@ $total_res = $conn->query("SELECT
 </head>
 
 <body>
-
     <!-- Sidebar Navigation -->
     <aside class="sidebar">
         <div class="brand-header">
@@ -871,13 +944,13 @@ $total_res = $conn->query("SELECT
 
         <div class="sidebar-profile">
             <div class="profile-avatar-wrapper">
-    <div class="sidebar-avatar"><?php echo htmlspecialchars($initials); ?></div>
-    <div class="online-status"></div>
-</div>
-<div class="profile-info">
-    <strong><?php echo htmlspecialchars($adminName); ?></strong>
-    <span>System Administrator</span>
-</div>
+                <div class="sidebar-avatar"><?php echo htmlspecialchars($initials); ?></div>
+                <div class="online-status"></div>
+            </div>
+            <div class="profile-info">
+                <strong><?php echo htmlspecialchars($adminName); ?></strong>
+                <span>System Administrator</span>
+            </div>
         </div>
 
         <div class="sidebar-nav-title">Main Menu</div>
@@ -916,7 +989,7 @@ $total_res = $conn->query("SELECT
             </a>
             <div class="dropdown-content show-menu" id="reportsMenu">
                 <a href="dsc-register.php" class="active">DSC Register</a>
-                 <a href="daily-work-report.php">Daily Work Report</a>
+                <a href="daily-work-report.php">Daily Work Report</a>
                 <a href="service-report.php">Service Report</a>
                 <a href="revenue-analytics.php">Revenue Analytics</a>
                 <a href="Client-Revenue.php">Client Revenue</a>
@@ -944,10 +1017,10 @@ $total_res = $conn->query("SELECT
         <div class="sidebar-nav-title" style="margin-top:15px;">Compliance &amp; Trackers</div>
         <a href="gst-compliance.php"><i class="fas fa-file-invoice-dollar"></i> GST Compliance</a>
         <a href="gst-tracker.php"><i class="fas fa-file-invoice-dollar"></i> GST Clients</a>
-         <a href="itr-tracker.php"><i class="fas fa-receipt"></i> ITR Compliance</a>
-         <a href="msme-tracker.php"><i class="fas fa-industry"></i> MSME Clients</a>
-          <a href="darpan-tracker.php"><i class="fas fa-handshake"></i> Darpan Clients</a>
-         <a href="gem-portal.php"><i class="fas fa-shopping-bag"></i> GeM Portal</a>
+        <a href="itr-tracker.php"><i class="fas fa-receipt"></i> ITR Compliance</a>
+        <a href="msme-tracker.php"><i class="fas fa-industry"></i> MSME Clients</a>
+        <a href="darpan-tracker.php"><i class="fas fa-handshake"></i> Darpan Clients</a>
+        <a href="gem-portal.php"><i class="fas fa-shopping-bag"></i> GeM Portal</a>
         <a href="all-messages.php"><i class="fas fa-inbox"></i> Web Inbox</a>
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
@@ -970,39 +1043,42 @@ $total_res = $conn->query("SELECT
                 </div>
 
                 <div class="header-user-pill">
-    <span class="header-user-name"><?php echo htmlspecialchars($adminName); ?></span>
-    <a href="../logout.php" class="header-logout-icon" title="Logout">
-        <i class="fas fa-power-off"></i>
-    </a>
-</div>
+                    <span class="header-user-name"><?php echo htmlspecialchars($adminName); ?></span>
+                    <a href="../logout.php" class="header-logout-icon" title="Logout">
+                        <i class="fas fa-power-off"></i>
+                    </a>
+                </div>
             </div>
         </header>
 
         <div class="content-body">
-            <!-- Metrics Grid -->
+            <!-- Clickable 3 Summary Boxes -->
             <div class="metrics-grid">
-                <div class="metric-card card-expired">
+                <div class="metric-card card-expired" onclick="openSummaryModal('expired')">
                     <div class="metric-header">
                         <span>Expired DSCs</span>
                         <div class="metric-icon-box"><i class="fas fa-exclamation-circle"></i></div>
                     </div>
-                    <h2><?php echo $total_res['expired'] ?? 0; ?></h2>
+                    <h2><?php echo count($expiredRows); ?></h2>
+                    <div class="metric-hint">Click to view list</div>
                 </div>
 
-                <div class="metric-card card-expiring">
+                <div class="metric-card card-expiring" onclick="openSummaryModal('expiring')">
                     <div class="metric-header">
                         <span>Expiring (30 Days)</span>
                         <div class="metric-icon-box"><i class="fas fa-hourglass-half"></i></div>
                     </div>
-                    <h2><?php echo $total_res['expiring'] ?? 0; ?></h2>
+                    <h2><?php echo count($expiringRows); ?></h2>
+                    <div class="metric-hint">Click to view list</div>
                 </div>
 
-                <div class="metric-card card-active">
+                <div class="metric-card card-active" onclick="openSummaryModal('active')">
                     <div class="metric-header">
                         <span>Active DSCs</span>
                         <div class="metric-icon-box"><i class="fas fa-check-circle"></i></div>
                     </div>
-                    <h2><?php echo $total_res['active'] ?? 0; ?></h2>
+                    <h2><?php echo count($activeRows); ?></h2>
+                    <div class="metric-hint">Click to view list</div>
                 </div>
             </div>
 
@@ -1010,7 +1086,7 @@ $total_res = $conn->query("SELECT
             <div class="toolbar-card">
                 <div class="search-wrapper">
                     <i class="fas fa-search"></i>
-                    <input type="text" id="tableSearch" class="search-input" placeholder="Search Client, DSC No, or Box Number...">
+                    <input type="text" id="tableSearch" class="search-input" placeholder="Search Client, DSC No, Box Number, or Remarks...">
                 </div>
                 <button onclick="exportToExcel()" class="btn-export">
                     <i class="fas fa-file-excel"></i> Export Excel
@@ -1030,19 +1106,20 @@ $total_res = $conn->query("SELECT
                             <th>DSC Number</th>
                             <th>Box No</th>
                             <th>Expiry</th>
+                            <th>Remarks</th>
                             <th>Status</th>
                             <th>Action</th>
                         </tr>
                     </thead>
                     <tbody>
-                        <?php
-                        $res = $conn->query("SELECT * FROM dsc_register ORDER BY id DESC");
-                        if ($res && $res->num_rows > 0):
-                            while ($row = $res->fetch_assoc()):
+                        <?php if (!empty($allRows)): ?>
+                            <?php foreach ($allRows as $row):
                                 $expiry_ts = strtotime($row['expiry_date']);
                                 $diff = ($expiry_ts - time()) / (60 * 60 * 24);
                                 $date_color = ($diff < 0) ? 'var(--danger)' : (($diff <= 30) ? 'var(--orange)' : 'inherit');
-                        ?>
+                                $remarksText = trim((string)($row['remarks'] ?? ''));
+                                $isIn = ($row['status'] == 'In');
+                            ?>
                                 <tr>
                                     <td><strong><?php echo htmlspecialchars($row['client_name']); ?></strong></td>
                                     <td>
@@ -1051,17 +1128,18 @@ $total_res = $conn->query("SELECT
                                     </td>
                                     <td><code class="dsc-code"><?php echo htmlspecialchars($row['dsc_no']); ?></code></td>
                                     <td><span class="box-badge"><?php echo htmlspecialchars($row['box_no']); ?></span></td>
-                                    <td style="color:<?php echo $date_color; ?>; font-weight:700;"><?php echo date('d-m-Y', $expiry_ts); ?></td>
+                                    <td style="color:<?php echo $date_color; ?>; font-weight:700; white-space:nowrap;"><?php echo date('d-m-Y', $expiry_ts); ?></td>
+                                    <td class="remarks-cell"><?php echo $remarksText !== '' ? htmlspecialchars($remarksText) : '—'; ?></td>
                                     <td>
-                                        <form method="POST" style="margin:0;">
+                                        <form method="POST" style="margin:0;" onsubmit="return confirmStatusToggle(<?php echo htmlspecialchars(json_encode($row['client_name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($row['status']), ENT_QUOTES, 'UTF-8'); ?>);">
                                             <input type="hidden" name="dsc_id" value="<?php echo $row['id']; ?>">
                                             <input type="hidden" name="current_status" value="<?php echo htmlspecialchars($row['status']); ?>">
-                                            <button type="submit" name="toggle_status" class="status-badge" style="background:<?php echo ($row['status'] == 'In') ? 'var(--success)' : 'var(--danger)'; ?>;">
-                                                <?php echo ($row['status'] == 'In') ? 'IN OFFICE' : 'WITH CLIENT'; ?>
+                                            <button type="submit" name="toggle_status" class="status-badge" style="background:<?php echo $isIn ? 'var(--success)' : 'var(--danger)'; ?>;">
+                                                <?php echo $isIn ? 'IN OFFICE' : 'WITH CLIENT'; ?>
                                             </button>
                                         </form>
                                     </td>
-                                    <td>
+                                    <td style="white-space:nowrap;">
                                         <a href="javascript:void(0)" onclick='editDSC(<?php echo htmlspecialchars(json_encode($row), ENT_QUOTES, 'UTF-8'); ?>)' class="action-icon-btn edit-btn" title="Edit">
                                             <i class="fas fa-edit"></i>
                                         </a>
@@ -1070,10 +1148,10 @@ $total_res = $conn->query("SELECT
                                         </a>
                                     </td>
                                 </tr>
-                            <?php endwhile;
-                        else: ?>
+                            <?php endforeach; ?>
+                        <?php else: ?>
                             <tr>
-                                <td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">No DSC records found.</td>
+                                <td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">No DSC records found.</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>
@@ -1082,8 +1160,34 @@ $total_res = $conn->query("SELECT
         </div>
     </div>
 
+    <!-- Summary Drill-Down Modal -->
+    <div class="modal-overlay" id="summaryModal" onclick="if(event.target === this) closeSummaryModal()">
+        <div class="modal-content modal-content-wide">
+            <div class="modal-header">
+                <h3><i class="fas fa-list" style="color:var(--orange);"></i> <span id="summaryModalTitle">DSC Summary</span></h3>
+                <button type="button" class="close-modal-btn" onclick="closeSummaryModal()">&times;</button>
+            </div>
+            <div class="summary-list-wrap">
+                <table class="summary-modal-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Client Name</th>
+                            <th>DSC Number</th>
+                            <th>Box No</th>
+                            <th>Expiry</th>
+                            <th>Remarks</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="summaryModalBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
     <!-- Add/Edit DSC Modal -->
-    <div class="modal-overlay" id="dscModal">
+    <div class="modal-overlay" id="dscModal" onclick="if(event.target === this) closeModal()">
         <div class="modal-content">
             <div class="modal-header">
                 <h3><i class="fas fa-key" style="color:var(--orange);"></i> <span id="modalTitle">New DSC Registration</span></h3>
@@ -1131,6 +1235,78 @@ $total_res = $conn->query("SELECT
 
     <script>
         const modal = document.getElementById('dscModal');
+        const summaryModal = document.getElementById('summaryModal');
+
+        const SUMMARY_DATA = {
+            expired: {
+                title: "Expired DSCs",
+                rows: <?php echo json_encode($expiredRows, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
+            },
+            expiring: {
+                title: "Expiring Within 30 Days",
+                rows: <?php echo json_encode($expiringRows, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
+            },
+            active: {
+                title: "Active DSCs",
+                rows: <?php echo json_encode($activeRows, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
+            }
+        };
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        // Confirmation prompt for IN OFFICE / WITH CLIENT toggle
+        function confirmStatusToggle(clientName, currentStatus) {
+            if (currentStatus === 'In') {
+                return confirm(`Do you want to mark "${clientName}" DSC as OUT OF OFFICE (WITH CLIENT)?`);
+            }
+            return confirm(`Do you want to mark "${clientName}" DSC as IN OFFICE?`);
+        }
+
+        // Open Summary Box Modal
+        function openSummaryModal(type) {
+            const bucket = SUMMARY_DATA[type];
+            if (!bucket) return;
+            document.getElementById('summaryModalTitle').textContent = `${bucket.title} (${bucket.rows.length})`;
+            const tbody = document.getElementById('summaryModalBody');
+            tbody.innerHTML = '';
+
+            if (!bucket.rows.length) {
+                tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px; color:#64748b;">No records found in this category.</td></tr>';
+            } else {
+                bucket.rows.forEach((row, idx) => {
+                    const tr = document.createElement('tr');
+                    tr.className = 'summary-row';
+                    const statusLabel = row.status === 'In' ? 'IN OFFICE' : 'WITH CLIENT';
+                    tr.innerHTML = `
+                        <td>${idx + 1}</td>
+                        <td style="font-weight:700; color:#0b3c74;">${escapeHtml(row.client_name || '—')}</td>
+                        <td>${escapeHtml(row.dsc_no || '—')}</td>
+                        <td>${escapeHtml(row.box_no || '—')}</td>
+                        <td style="white-space:nowrap;">${escapeHtml(row.expiry_date || '—')}</td>
+                        <td>${escapeHtml(row.remarks || '—')}</td>
+                        <td><strong>${statusLabel}</strong></td>
+                    `;
+                    tr.onclick = () => {
+                        closeSummaryModal();
+                        editDSC(row);
+                    };
+                    tbody.appendChild(tr);
+                });
+            }
+
+            summaryModal.style.display = 'flex';
+        }
+
+        function closeSummaryModal() {
+            summaryModal.style.display = 'none';
+        }
 
         // Live Clock
         function updateClock() {
