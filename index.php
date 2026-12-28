@@ -3125,7 +3125,7 @@ if (isset($_POST['apply'])) {
     }
   </style>
 
-  <section class="team-section" id="team">
+ <section class="team-section" id="team">
     <div class="container-premium">
 
       <div class="section-intro">
@@ -3146,40 +3146,6 @@ if (isset($_POST['apply'])) {
       <div class="team-grid-v5">
         <div class="team-card-v5">
           <div class="team-img-box">
-            <img src="assets/team1.jpg" alt="Kritika Singh">
-            <div class="team-info-overlay">
-              <div class="social-links-v5">
-                <a href="#"><i class="fab fa-linkedin-in"></i></a>
-                <a href="#"><i class="fab fa-facebook-f"></i></a>
-                <a href="#"><i class="fab fa-twitter"></i></a>
-              </div>
-            </div>
-          </div>
-          <div class="team-meta">
-            <h4>Kritika Singh</h4>
-            <p>Trainee</p>
-          </div>
-        </div>
-
-        <div class="team-card-v5">
-          <div class="team-img-box">
-            <img src="assets/team.jpeg" alt="Avinish Kumar">
-            <div class="team-info-overlay">
-              <div class="social-links-v5">
-                <a href="#"><i class="fab fa-linkedin-in"></i></a>
-                <a href="#"><i class="fab fa-facebook-f"></i></a>
-                <a href="#"><i class="fab fa-twitter"></i></a>
-              </div>
-            </div>
-          </div>
-          <div class="team-meta">
-            <h4>Avinish Kumar</h4>
-            <p>Audit Executive</p>
-          </div>
-        </div>
-
-        <div class="team-card-v5">
-          <div class="team-img-box">
             <img src="assets/men.jpg" alt="Vicky Mishra">
             <div class="team-info-overlay">
               <div class="social-links-v5">
@@ -3192,23 +3158,6 @@ if (isset($_POST['apply'])) {
           <div class="team-meta">
             <h4>Vicky Mishra</h4>
             <p>Trainee</p>
-          </div>
-        </div>
-
-        <div class="team-card-v5">
-          <div class="team-img-box">
-            <img src="assets/team3.jpeg" alt="Chandan Kumar Jha">
-            <div class="team-info-overlay">
-              <div class="social-links-v5">
-                <a href="#"><i class="fab fa-linkedin-in"></i></a>
-                <a href="#"><i class="fab fa-facebook-f"></i></a>
-                <a href="#"><i class="fab fa-twitter"></i></a>
-              </div>
-            </div>
-          </div>
-          <div class="team-meta">
-            <h4>Chandan Kumar Jha</h4>
-            <p>CMA</p>
           </div>
         </div>
 
@@ -3248,6 +3197,7 @@ if (isset($_POST['apply'])) {
       </div>
     </div>
   </section>
+
 
   <style>
     .team-section {
