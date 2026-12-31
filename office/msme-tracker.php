@@ -1001,73 +1001,89 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             margin-bottom: 20px;
         }
 
-        /* ================= CLICKABLE TOP METRICS CARDS ================= */
-        .metrics-grid {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 18px;
-            margin-bottom: 22px;
-        }
+       /* ================= CLICKABLE TOP METRICS CARDS ================= */
+.metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+}
 
-        .metric-card {
-            background: var(--card-bg);
-            padding: 20px 22px;
-            border-radius: 18px;
-            box-shadow: var(--shadow-sm);
-            border: 1.5px solid var(--border);
-            transition: all 0.22s;
-            position: relative;
-            overflow: hidden;
-            cursor: pointer;
-            text-align: left;
-            font-family: inherit;
-            user-select: none;
-        }
+.metric-card {
+    background: var(--card-bg);
+    padding: 14px 14px;
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+    border: 1.5px solid var(--border);
+    transition: all 0.22s;
+    position: relative;
+    overflow: hidden;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    user-select: none;
+    min-width: 0;
+}
 
-        .metric-card::before { content: ''; position: absolute; top: 0; left: 0; width: 4px; height: 100%; }
-        .metric-card.card-navy::before { background: var(--navy); }
-        .metric-card.card-active::before { background: var(--success); }
-        .metric-card.card-expiring::before { background: var(--orange); }
-        .metric-card.card-expired::before { background: var(--danger); }
+.metric-card::before { content: ''; position: absolute; top: 0; left: 0; width: 4px; height: 100%; }
+.metric-card.card-navy::before { background: var(--navy); }
+.metric-card.card-active::before { background: var(--success); }
+.metric-card.card-expiring::before { background: var(--orange); }
+.metric-card.card-expired::before { background: var(--danger); }
 
-        .metric-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); border-color: var(--navy); }
+.metric-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); border-color: var(--navy); }
 
-        .metric-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.metric-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
 
-        .metric-card span.metric-label {
-            font-size: 11px;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.7px;
-            font-weight: 700;
-        }
+.metric-card span.metric-label {
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-weight: 700;
+    line-height: 1.2;
+}
 
-        .metric-icon-box {
-            width: 40px;
-            height: 40px;
-            border-radius: 12px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 16px;
-        }
+.metric-icon-box {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    flex-shrink: 0;
+}
 
-        .card-navy .metric-icon-box { background: rgba(11, 60, 116, 0.1); color: var(--navy); }
-        .card-active .metric-icon-box { background: var(--success-bg); color: var(--success); }
-        .card-expiring .metric-icon-box { background: var(--orange-glow); color: var(--orange); }
-        .card-expired .metric-icon-box { background: var(--danger-bg); color: var(--danger); }
+.card-navy .metric-icon-box { background: rgba(11, 60, 116, 0.1); color: var(--navy); }
+.card-active .metric-icon-box { background: var(--success-bg); color: var(--success); }
+.card-expiring .metric-icon-box { background: var(--orange-glow); color: var(--orange); }
+.card-expired .metric-icon-box { background: var(--danger-bg); color: var(--danger); }
 
-        .metric-card h2 { margin: 0; font-size: 24px; color: var(--text-main); font-weight: 800; letter-spacing: -0.4px; }
+.metric-card h2 { margin: 0; font-size: 20px; color: var(--text-main); font-weight: 800; letter-spacing: -0.3px; line-height: 1.2; }
 
-        .metric-sub {
-            font-size: 12px;
-            color: var(--navy);
-            margin-top: 6px;
-            font-weight: 600;
-            display: flex;
-            align-items: center;
-            gap: 5px;
-        }
+.metric-sub {
+    font-size: 11px;
+    color: var(--navy);
+    margin-top: 6px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    line-height: 1.25;
+}
+
+@media (max-width: 1200px) {
+    .metrics-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px) {
+    .metrics-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
 
         /* ================= TOOLBAR & IMPORT CARD ================= */
         .toolbar-card {
