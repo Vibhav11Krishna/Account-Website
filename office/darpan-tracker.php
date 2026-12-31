@@ -11,6 +11,9 @@ $adminName = $_SESSION['user']['name'] ?? 'Admin Executive';
 $lookupId = isset($_SESSION['user']['id']) ? (int)$_SESSION['user']['id'] : 0;
 $lookupIdent = trim((string)($_SESSION['user']['identifier'] ?? ($_SESSION['user']['email'] ?? '')));
 
+$certUploadDir = __DIR__ . '/../uploads/certificates/darpan/';
+$certWebBase = '../uploads/certificates/darpan/';
+
 if (isset($conn) && $conn instanceof mysqli) {
     if ($lookupId > 0) {
         $stmtAdmin = $conn->prepare("SELECT `name` FROM `users` WHERE `id` = ? LIMIT 1");
@@ -47,6 +50,7 @@ if (isset($conn) && $conn instanceof mysqli) {
         `portal_user_id` VARCHAR(100) DEFAULT '',
         `portal_password` VARCHAR(255) DEFAULT '',
         `reg_no` VARCHAR(100) DEFAULT '',
+        `certificate_file` VARCHAR(255) DEFAULT NULL,
         `remarks` TEXT DEFAULT NULL,
         `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -55,6 +59,15 @@ if (isset($conn) && $conn instanceof mysqli) {
         KEY `idx_pan` (`pan`),
         KEY `idx_reg_no` (`reg_no`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+    // Ensure certificate_file exists on pre-existing tables
+    $colCheck = $conn->query("SHOW COLUMNS FROM `darpan_clients` LIKE 'certificate_file'");
+    if ($colCheck && $colCheck->num_rows === 0) {
+        $conn->query("ALTER TABLE `darpan_clients` ADD COLUMN `certificate_file` VARCHAR(255) DEFAULT NULL AFTER `reg_no`");
+    }
+    if ($colCheck) {
+        $colCheck->free();
+    }
 }
 $initials = strtoupper(substr(trim((string)$adminName), 0, 1) ?: 'A');
 
@@ -65,6 +78,47 @@ function normalizeHeaderKey($h) {
     $h = strtolower(trim((string)$h));
     $h = preg_replace('/^\xEF\xBB\xBF/', '', $h);
     return preg_replace('/[^a-z0-9]/', '', $h);
+}
+
+function uploadDarpanCertificate($fieldName, $targetDir, &$errorMsg) {
+    $errorMsg = '';
+    if (!isset($_FILES[$fieldName]) || ($_FILES[$fieldName]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+
+    $file = $_FILES[$fieldName];
+    if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+        $errorMsg = 'Certificate upload failed.';
+        return false;
+    }
+
+    $maxBytes = 5 * 1024 * 1024; // 5 MB
+    if (($file['size'] ?? 0) > $maxBytes) {
+        $errorMsg = 'Certificate file must be 5 MB or smaller.';
+        return false;
+    }
+
+    $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+    $allowed = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+    if (!in_array($ext, $allowed, true)) {
+        $errorMsg = 'Only PDF, JPG, JPEG, PNG, or WEBP certificates are allowed.';
+        return false;
+    }
+
+    if (!is_dir($targetDir) && !mkdir($targetDir, 0755, true) && !is_dir($targetDir)) {
+        $errorMsg = 'Unable to create certificate upload directory.';
+        return false;
+    }
+
+    $safeName = 'darpan_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+    $destPath = rtrim($targetDir, '/\\') . DIRECTORY_SEPARATOR . $safeName;
+
+    if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        $errorMsg = 'Failed to save uploaded certificate.';
+        return false;
+    }
+
+    return $safeName;
 }
 
 // Import CSV Rows into darpan_clients (all in one flat table)
@@ -178,36 +232,81 @@ if (isset($_POST['save_darpan_client'])) {
     $portal_password = trim((string)($_POST['portal_password'] ?? ''));
     $reg_no = trim((string)($_POST['reg_no'] ?? ''));
     $remarks = trim((string)($_POST['remarks'] ?? ''));
+    $existingCert = trim((string)($_POST['existing_certificate'] ?? ''));
+    $removeCert = !empty($_POST['remove_certificate']);
 
-    if ($org_name !== '') {
+    $uploadError = '';
+    $uploadedCert = uploadDarpanCertificate('certificate_file', $certUploadDir, $uploadError);
+
+    if ($uploadError !== '') {
+        $flashMsg = $uploadError;
+        $flashType = 'error';
+    } elseif ($org_name !== '') {
+        if ($uploadedCert !== null) {
+            $certificate_file = $uploadedCert;
+            if ($existingCert !== '') {
+                $oldPath = $certUploadDir . basename($existingCert);
+                if (is_file($oldPath)) {
+                    @unlink($oldPath);
+                }
+            }
+        } elseif ($removeCert) {
+            $certificate_file = null;
+            if ($existingCert !== '') {
+                $oldPath = $certUploadDir . basename($existingCert);
+                if (is_file($oldPath)) {
+                    @unlink($oldPath);
+                }
+            }
+        } else {
+            $certificate_file = ($existingCert !== '') ? basename($existingCert) : null;
+        }
+
         if ($id > 0) {
-            $stmt = $conn->prepare("UPDATE `darpan_clients` SET `org_name` = ?, `pan` = ?, `mobile` = ?, `email` = ?, `portal_user_id` = ?, `portal_password` = ?, `reg_no` = ?, `remarks` = ? WHERE `id` = ?");
+            $stmt = $conn->prepare("UPDATE `darpan_clients` SET `org_name` = ?, `pan` = ?, `mobile` = ?, `email` = ?, `portal_user_id` = ?, `portal_password` = ?, `reg_no` = ?, `certificate_file` = ?, `remarks` = ? WHERE `id` = ?");
             if ($stmt) {
-                $stmt->bind_param("ssssssssi", $org_name, $pan, $mobile, $email, $portal_user_id, $portal_password, $reg_no, $remarks, $id);
+                $stmt->bind_param("sssssssssi", $org_name, $pan, $mobile, $email, $portal_user_id, $portal_password, $reg_no, $certificate_file, $remarks, $id);
                 $stmt->execute();
                 $stmt->close();
             }
         } else {
-            $stmt = $conn->prepare("INSERT INTO `darpan_clients` (`org_name`, `pan`, `mobile`, `email`, `portal_user_id`, `portal_password`, `reg_no`, `remarks`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+            $stmt = $conn->prepare("INSERT INTO `darpan_clients` (`org_name`, `pan`, `mobile`, `email`, `portal_user_id`, `portal_password`, `reg_no`, `certificate_file`, `remarks`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
             if ($stmt) {
-                $stmt->bind_param("ssssssss", $org_name, $pan, $mobile, $email, $portal_user_id, $portal_password, $reg_no, $remarks);
+                $stmt->bind_param("sssssssss", $org_name, $pan, $mobile, $email, $portal_user_id, $portal_password, $reg_no, $certificate_file, $remarks);
                 $stmt->execute();
                 $stmt->close();
             }
         }
+        header("Location: darpan-tracker.php");
+        exit();
     }
-    header("Location: darpan-tracker.php");
-    exit();
 }
 
 // Delete Darpan Client
 if (isset($_GET['delete'])) {
     $delId = (int)$_GET['delete'];
     if ($delId > 0) {
+        $stmtGet = $conn->prepare("SELECT `certificate_file` FROM `darpan_clients` WHERE `id` = ? LIMIT 1");
+        $certToDelete = '';
+        if ($stmtGet) {
+            $stmtGet->bind_param("i", $delId);
+            $stmtGet->execute();
+            $resGet = $stmtGet->get_result();
+            if ($rowGet = $resGet->fetch_assoc()) {
+                $certToDelete = (string)($rowGet['certificate_file'] ?? '');
+            }
+            $stmtGet->close();
+        }
+
         $stmtDel = $conn->prepare("DELETE FROM `darpan_clients` WHERE `id` = ?");
         if ($stmtDel) {
             $stmtDel->bind_param("i", $delId);
-            $stmtDel->execute();
+            if ($stmtDel->execute() && $certToDelete !== '') {
+                $filePath = $certUploadDir . basename($certToDelete);
+                if (is_file($filePath)) {
+                    @unlink($filePath);
+                }
+            }
             $stmtDel->close();
         }
     }
@@ -220,6 +319,7 @@ $listAll = [];
 $listRegNo = [];
 $listCreds = [];
 $listPan = [];
+$listCert = [];
 
 if (isset($conn) && $conn instanceof mysqli) {
     $res = $conn->query("SELECT * FROM `darpan_clients` ORDER BY `id` ASC");
@@ -230,6 +330,7 @@ if (isset($conn) && $conn instanceof mysqli) {
             if (trim((string)($row['reg_no'] ?? '')) !== '') $listRegNo[] = $row;
             if (trim((string)($row['portal_user_id'] ?? '')) !== '' || trim((string)($row['portal_password'] ?? '')) !== '') $listCreds[] = $row;
             if (trim((string)($row['pan'] ?? '')) !== '') $listPan[] = $row;
+            if (trim((string)($row['certificate_file'] ?? '')) !== '') $listCert[] = $row;
         }
         $res->free();
     }
@@ -239,7 +340,9 @@ $totalClients = count($listAll);
 $withRegNo = count($listRegNo);
 $withCreds = count($listCreds);
 $withPan = count($listPan);
+$withCert = count($listCert);
 ?>
+
 <!DOCTYPE html>
 <html lang="en">
 
@@ -1227,7 +1330,7 @@ $withPan = count($listPan);
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
 
-    <div class="main">
+   <div class="main">
         <header class="admin-top-bar">
             <div class="brand-section">
                 <h1>Darpan Clients</h1>
@@ -1304,6 +1407,17 @@ $withPan = count($listPan);
                         <i class="fas fa-address-card"></i>
                     </div>
                 </div>
+
+                <div class="summary-card" onclick="openSummaryModal('cert')">
+                    <div>
+                        <div class="summary-label">Certificates Uploaded</div>
+                        <div class="summary-value"><?php echo (int)$withCert; ?></div>
+                        <div class="summary-sub">Click to view list</div>
+                    </div>
+                    <div class="summary-icon" style="background:#dcfce7; color:#15803d;">
+                        <i class="fas fa-file-pdf"></i>
+                    </div>
+                </div>
             </div>
 
             <!-- Search + CSV Import + Add -->
@@ -1331,12 +1445,14 @@ $withPan = count($listPan);
                             <th>User ID</th>
                             <th>Password</th>
                             <th>Reg. No.</th>
+                            <th>Certificate</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
+
                     <tbody>
                         <?php if (!empty($records)): ?>
-                            <?php foreach ($records as $idx => $row):
+                            <?php foreach ($records as $idx =>$row):
                                 $panVal = trim((string)($row['pan'] ?? ''));
                                 $mobVal = trim((string)($row['mobile'] ?? ''));
                                 $emailVal = trim((string)($row['email'] ?? ''));
@@ -1344,6 +1460,7 @@ $withPan = count($listPan);
                                 $pwdVal = (string)($row['portal_password'] ?? '');
                                 $regVal = trim((string)($row['reg_no'] ?? ''));
                                 $remVal = trim((string)($row['remarks'] ?? ''));
+                                $certVal = trim((string)($row['certificate_file'] ?? ''));
                                 $rowJson = json_encode($row, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP);
                             ?>
                                 <tr class="clickable-row" onclick='openInfoModal(<?php echo $rowJson; ?>)'>
@@ -1409,6 +1526,15 @@ $withPan = count($listPan);
                                             <span class="muted-dash">—</span>
                                         <?php endif; ?>
                                     </td>
+                                    <td onclick="event.stopPropagation();">
+                                        <?php if ($certVal !== ''): ?>
+                                            <a href="<?php echo htmlspecialchars($certWebBase . rawurlencode(basename($certVal))); ?>" target="_blank" class="btn-sm" style="background:#dcfce7; color:#15803d; text-decoration:none; display:inline-flex; align-items:center; gap:5px;">
+                                                <i class="fas fa-file-pdf"></i> View
+                                            </a>
+                                        <?php else: ?>
+                                            <span class="muted-dash">—</span>
+                                        <?php endif; ?>
+                                    </td>
                                     <td class="action-cell" onclick="event.stopPropagation();">
                                         <button type="button" class="btn-sm btn-edit" onclick='openEditModal(<?php echo $rowJson; ?>)'>
                                             <i class="fas fa-pen"></i> Edit
@@ -1421,7 +1547,7 @@ $withPan = count($listPan);
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <td colspan="8" style="text-align:center; padding:34px; color:var(--text-muted); font-weight:600;">
+                                <td colspan="9" style="text-align:center; padding:34px; color:var(--text-muted); font-weight:600;">
                                     No Darpan client records found. Click <strong>Add Darpan Client</strong> or <strong>Import CSV</strong> to add records.
                                 </td>
                             </tr>
@@ -1455,6 +1581,7 @@ $withPan = count($listPan);
                             <th>Mob</th>
                             <th>User ID</th>
                             <th>Reg. No.</th>
+                            <th>Certificate</th>
                         </tr>
                     </thead>
                     <tbody id="summaryModalBody"></tbody>
@@ -1504,6 +1631,10 @@ $withPan = count($listPan);
                     <div class="detail-item-val" id="info_reg_no">-</div>
                 </div>
                 <div style="grid-column: 1 / -1;">
+                    <div class="detail-item-label">Certificate</div>
+                    <div class="detail-item-val" id="info_certificate">-</div>
+                </div>
+                <div style="grid-column: 1 / -1;">
                     <div class="detail-item-label">Remarks</div>
                     <div class="detail-item-val" id="info_remarks">-</div>
                 </div>
@@ -1522,8 +1653,9 @@ $withPan = count($listPan);
     <div id="darpanModal" class="modal">
         <div class="modal-content">
             <h3 id="modalTitle" style="margin-top:0; color:var(--navy); font-weight:800;">Add Darpan Client</h3>
-            <form method="POST">
+            <form method="POST" enctype="multipart/form-data">
                 <input type="hidden" name="id" id="f_id" value="0">
+                <input type="hidden" name="existing_certificate" id="f_existing_certificate" value="">
                 <div class="form-grid">
                     <div class="form-group form-full">
                         <label>Name (Organization / Trust / Foundation)</label>
@@ -1552,6 +1684,18 @@ $withPan = count($listPan);
                     <div class="form-group form-full">
                         <label>Reg. No.</label>
                         <input type="text" name="reg_no" id="f_reg_no" placeholder="e.g. BR/2025/0489316">
+                    </div>
+                    <div class="form-group form-full">
+                        <label>Certificate (PDF / JPG / PNG / WEBP — max 5 MB)</label>
+                        <input type="file" name="certificate_file" id="f_certificate_file" accept=".pdf,.jpg,.jpeg,.png,.webp">
+                        <div id="f_cert_preview" style="display:none; margin-top:6px; font-size:12px;">
+                            <a id="f_cert_link" href="#" target="_blank" style="color:var(--navy); font-weight:600; text-decoration:none;">
+                                <i class="fas fa-external-link-alt"></i> View current certificate
+                            </a>
+                            <label style="display:inline-flex; align-items:center; gap:5px; margin-left:12px; font-weight:500; cursor:pointer; color:#b91c1c;">
+                                <input type="checkbox" name="remove_certificate" id="f_remove_certificate" value="1"> Remove
+                            </label>
+                        </div>
                     </div>
                     <div class="form-group form-full">
                         <label>Remarks (Optional)</label>
@@ -1588,7 +1732,9 @@ $withPan = count($listPan);
         </div>
     </div>
 
-    <script>
+<script>
+        const CERT_WEB_BASE = <?php echo json_encode($certWebBase); ?>;
+
         const SUMMARY_DATA = {
             all: {
                 title: "All Darpan Clients",
@@ -1605,6 +1751,10 @@ $withPan = count($listPan);
             pan: {
                 title: "Clients With PAN Added",
                 rows: <?php echo json_encode($listPan, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
+            },
+            cert: {
+                title: "Clients With Certificate Uploaded",
+                rows: <?php echo json_encode($listCert, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
             }
         };
 
@@ -1648,11 +1798,14 @@ $withPan = count($listPan);
             tbody.innerHTML = '';
 
             if (!bucket.rows.length) {
-                tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:20px; color:#64748b;">No matching records found.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px; color:#64748b;">No matching records found.</td></tr>';
             } else {
                 bucket.rows.forEach((row, idx) => {
                     const tr = document.createElement('tr');
                     tr.className = 'summary-row';
+                    const certHtml = row.certificate_file
+                        ? `<a href="${CERT_WEB_BASE}${encodeURIComponent(row.certificate_file)}" target="_blank" onclick="event.stopPropagation();" style="color:#15803d; font-weight:700; text-decoration:none;"><i class="fas fa-file-pdf"></i> View</a>`
+                        : '—';
                     tr.innerHTML = `
                         <td>${idx + 1}</td>
                         <td style="font-weight:700; color:#0b3c74;">${escapeHtml(row.org_name)}</td>
@@ -1660,6 +1813,7 @@ $withPan = count($listPan);
                         <td>${escapeHtml(row.mobile)}</td>
                         <td>${escapeHtml(row.portal_user_id)}</td>
                         <td>${escapeHtml(row.reg_no)}</td>
+                        <td>${certHtml}</td>
                     `;
                     tr.onclick = function() {
                         closeModal('summaryModal');
@@ -1711,6 +1865,13 @@ $withPan = count($listPan);
             document.getElementById('info_reg_no').textContent = row.reg_no || '-';
             document.getElementById('info_remarks').textContent = row.remarks || '-';
 
+            const certEl = document.getElementById('info_certificate');
+            if (row.certificate_file) {
+                certEl.innerHTML = `<a href="${CERT_WEB_BASE}${encodeURIComponent(row.certificate_file)}" target="_blank" style="color:#15803d; font-weight:700; text-decoration:none;"><i class="fas fa-file-pdf"></i> View Certificate</a>`;
+            } else {
+                certEl.textContent = '-';
+            }
+
             document.getElementById('infoEditBtn').onclick = function() {
                 closeModal('infoModal');
                 openEditModal(currentSelectedRow);
@@ -1730,6 +1891,10 @@ $withPan = count($listPan);
             document.getElementById('f_portal_password').value = '';
             document.getElementById('f_reg_no').value = '';
             document.getElementById('f_remarks').value = '';
+            document.getElementById('f_existing_certificate').value = '';
+            document.getElementById('f_certificate_file').value = '';
+            document.getElementById('f_remove_certificate').checked = false;
+            document.getElementById('f_cert_preview').style.display = 'none';
             document.getElementById('darpanModal').style.display = 'block';
         }
 
@@ -1745,6 +1910,18 @@ $withPan = count($listPan);
             document.getElementById('f_portal_password').value = row.portal_password || '';
             document.getElementById('f_reg_no').value = row.reg_no || '';
             document.getElementById('f_remarks').value = row.remarks || '';
+            document.getElementById('f_existing_certificate').value = row.certificate_file || '';
+            document.getElementById('f_certificate_file').value = '';
+            document.getElementById('f_remove_certificate').checked = false;
+
+            const certPreview = document.getElementById('f_cert_preview');
+            if (row.certificate_file) {
+                document.getElementById('f_cert_link').href = CERT_WEB_BASE + encodeURIComponent(row.certificate_file);
+                certPreview.style.display = 'block';
+            } else {
+                certPreview.style.display = 'none';
+            }
+
             document.getElementById('darpanModal').style.display = 'block';
         }
 
@@ -1787,6 +1964,7 @@ $withPan = count($listPan);
             if (chevron) chevron.classList.toggle('rotate-chevron');
         }
     </script>
+
 </body>
 
 </html>

@@ -12,6 +12,9 @@ $adminName = $_SESSION['user']['name'] ?? 'Admin Executive';
 $lookupId = isset($_SESSION['user']['id']) ? (int)$_SESSION['user']['id'] : 0;
 $lookupIdent = trim((string)($_SESSION['user']['identifier'] ?? ($_SESSION['user']['email'] ?? '')));
 
+$msmeCertUploadDir = __DIR__ . '/../uploads/certificates/msme/';
+$msmeCertWebBase = '../uploads/certificates/msme/';
+
 if (isset($conn) && $conn instanceof mysqli) {
     if ($lookupId > 0) {
         $stmtAdmin = $conn->prepare("SELECT `name` FROM `users` WHERE `id` = ? LIMIT 1");
@@ -48,6 +51,7 @@ if (isset($conn) && $conn instanceof mysqli) {
         `email_id` VARCHAR(255) NOT NULL DEFAULT '',
         `mobile_no` VARCHAR(50) NOT NULL DEFAULT '',
         `notes_remarks` TEXT DEFAULT NULL,
+        `certificate_file` VARCHAR(255) DEFAULT NULL,
         `created_by` VARCHAR(255) DEFAULT NULL,
         `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -55,8 +59,17 @@ if (isset($conn) && $conn instanceof mysqli) {
         KEY `idx_return_ay` (`return_ay`),
         KEY `idx_registration_no` (`registration_no`),
         KEY `idx_sl_no` (`sl_no`),
-        KEY `idx_mobile_no` (`mobile_no`)
+        KEY `idx_mobile_no` (`mobile_no`),
+        KEY `idx_certificate_file` (`certificate_file`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+    $colCheck = $conn->query("SHOW COLUMNS FROM `msme_client_records` LIKE 'certificate_file'");
+    if ($colCheck && $colCheck->num_rows === 0) {
+        $conn->query("ALTER TABLE `msme_client_records` ADD COLUMN `certificate_file` VARCHAR(255) DEFAULT NULL AFTER `notes_remarks`");
+    }
+    if ($colCheck) {
+        $colCheck->free();
+    }
 }
 
 $initials = strtoupper(substr(trim((string)$adminName), 0, 1) ?: 'A');
@@ -103,6 +116,57 @@ function normalizeYear(string $raw, string $fallback = '2026-27'): string {
 function normalizeHeader(string $h): string {
     $h = strtolower(cleanUtf8($h));
     return preg_replace('/[^a-z0-9]+/', '_', $h) ?? '';
+}
+
+function uploadMsmeCertificate(string $fieldName, string $targetDir, string &$errorMsg): string|false|null {
+    $errorMsg = '';
+    if (!isset($_FILES[$fieldName]) || ($_FILES[$fieldName]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+
+    $file = $_FILES[$fieldName];
+    if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+        $errorMsg = 'Certificate upload failed.';
+        return false;
+    }
+
+    $maxBytes = 5 * 1024 * 1024; // 5 MB
+    if (($file['size'] ?? 0) > $maxBytes) {
+        $errorMsg = 'Certificate file must be 5 MB or smaller.';
+        return false;
+    }
+
+    $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+    $allowed = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+    if (!in_array($ext, $allowed, true)) {
+        $errorMsg = 'Only PDF, JPG, JPEG, PNG, or WEBP certificates are allowed.';
+        return false;
+    }
+
+    if (!is_dir($targetDir) && !mkdir($targetDir, 0755, true) && !is_dir($targetDir)) {
+        $errorMsg = 'Unable to create MSME certificate upload directory.';
+        return false;
+    }
+
+    $safeName = 'msme_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+    $destPath = rtrim($targetDir, '/\\') . DIRECTORY_SEPARATOR . $safeName;
+
+    if (!move_uploaded_file($file['tmp_name'], $destPath)) {
+        $errorMsg = 'Failed to save uploaded certificate.';
+        return false;
+    }
+
+    return $safeName;
+}
+
+function deleteMsmeCertificateFile(string $targetDir, string $fileName): void {
+    $clean = basename($fileName);
+    if ($clean !== '') {
+        $fullPath = rtrim($targetDir, '/\\') . DIRECTORY_SEPARATOR . $clean;
+        if (is_file($fullPath)) {
+            @unlink($fullPath);
+        }
+    }
 }
 
 function readSpreadsheetRows(string $filePath, string $ext): array {
@@ -254,7 +318,7 @@ if (isset($_GET['download_msme']) && $_GET['download_msme'] === '1') {
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="msme_clients_' . $fileLabel . '.csv"');
     $out = fopen('php://output', 'w');
-    fputcsv($out, ['Sl No.', 'NAME', 'TRADE NAME', 'REGISTRATION NO', 'EMAIL ID', 'MOBILE', 'YEAR', 'Remarks']);
+    fputcsv($out, ['Sl No.', 'NAME', 'TRADE NAME', 'REGISTRATION NO', 'EMAIL ID', 'MOBILE', 'YEAR', 'Remarks', 'Certificate']);
     foreach ($exportRows as $r) {
         fputcsv($out, [
             $r['sl_no'] ?? '',
@@ -265,6 +329,7 @@ if (isset($_GET['download_msme']) && $_GET['download_msme'] === '1') {
             $r['mobile_no'] ?? '',
             $r['return_ay'] ?? '',
             $r['notes_remarks'] ?? '',
+            $r['certificate_file'] ?? '',
         ]);
     }
     fclose($out);
@@ -275,11 +340,26 @@ if (isset($_GET['download_msme']) && $_GET['download_msme'] === '1') {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['delete_row'] ?? '') === '1' && isset($conn) && $conn instanceof mysqli) {
     $delId = (int)($_POST['delete_id'] ?? 0);
     if ($delId > 0) {
+        $certToDelete = '';
+        $stmtGet = $conn->prepare("SELECT `certificate_file` FROM `msme_client_records` WHERE `id` = ? LIMIT 1");
+        if ($stmtGet) {
+            $stmtGet->bind_param("i", $delId);
+            $stmtGet->execute();
+            $resGet = $stmtGet->get_result();
+            if ($rowGet = $resGet->fetch_assoc()) {
+                $certToDelete = (string)($rowGet['certificate_file'] ?? '');
+            }
+            $stmtGet->close();
+        }
+
         $stmtDel = $conn->prepare("DELETE FROM `msme_client_records` WHERE `id` = ? LIMIT 1");
         if ($stmtDel) {
             $stmtDel->bind_param("i", $delId);
             if ($stmtDel->execute() && $stmtDel->affected_rows > 0) {
                 $stmtDel->close();
+                if ($certToDelete !== '') {
+                    deleteMsmeCertificateFile($msmeCertUploadDir, $certToDelete);
+                }
                 redirectWithFlash($selectedYear, "Deleted MSME client record #{$delId}.");
             }
             $stmtDel->close();
@@ -299,26 +379,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['add_manual_row'] ?? '') ==
     $emailId    = strtolower(cleanUtf8($_POST['email_id'] ?? ''));
     $mobileNo   = cleanUtf8($_POST['mobile_no'] ?? '');
     $notes      = cleanUtf8($_POST['notes_remarks'] ?? '');
+    $targetYr   = $selectedYear === 'ALL' ? 'ALL' : $rowYr;
 
-    $hasVal = ($slNo !== '' || $name !== '' || $tradeName !== '' || $regNo !== '' || $emailId !== '' || $mobileNo !== '' || $notes !== '');
-    $targetYr = $selectedYear === 'ALL' ? 'ALL' : $rowYr;
+    $uploadError = '';
+    $uploadedCert = uploadMsmeCertificate('certificate_file', $msmeCertUploadDir, $uploadError);
+    if ($uploadError !== '') {
+        redirectWithFlash($targetYr, '', htmlspecialchars($uploadError));
+    }
+    $certificateFile = is_string($uploadedCert) ? $uploadedCert : null;
+
+    $hasVal = ($slNo !== '' || $name !== '' || $tradeName !== '' || $regNo !== '' || $emailId !== '' || $mobileNo !== '' || $notes !== '' || $certificateFile !== null);
 
     if (!$hasVal) {
         redirectWithFlash($targetYr, '', "Enter at least one field before saving.");
     } else {
         $stmtIns = $conn->prepare("
             INSERT INTO `msme_client_records`
-            (`return_ay`, `sl_no`, `client_name`, `trade_name`, `registration_no`, `email_id`, `mobile_no`, `notes_remarks`, `created_by`)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (`return_ay`, `sl_no`, `client_name`, `trade_name`, `registration_no`, `email_id`, `mobile_no`, `notes_remarks`, `certificate_file`, `created_by`)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
         if ($stmtIns) {
-            $stmtIns->bind_param("sssssssss", $rowYr, $slNo, $name, $tradeName, $regNo, $emailId, $mobileNo, $notes, $adminName);
+            $stmtIns->bind_param("ssssssssss", $rowYr, $slNo, $name, $tradeName, $regNo, $emailId, $mobileNo, $notes, $certificateFile, $adminName);
             if ($stmtIns->execute()) {
                 $stmtIns->close();
                 redirectWithFlash($targetYr, "Saved MSME client record for {$rowYr}.");
             }
             $errMsg = $stmtIns->error;
             $stmtIns->close();
+            if ($certificateFile !== null) {
+                deleteMsmeCertificateFile($msmeCertUploadDir, $certificateFile);
+            }
             redirectWithFlash($targetYr, '', "Could not save entry: " . htmlspecialchars($errMsg));
         }
     }
@@ -457,17 +547,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['add_manual_row'] ?? '') !=
     $emailId    = strtolower(cleanUtf8($_POST['email_id'] ?? ''));
     $mobileNo   = cleanUtf8($_POST['mobile_no'] ?? '');
     $notes      = cleanUtf8($_POST['notes_remarks'] ?? '');
+    $existingCert = basename(cleanUtf8($_POST['existing_certificate'] ?? ''));
+    $removeCert = !empty($_POST['remove_certificate']);
+
+    $uploadError = '';
+    $uploadedCert = uploadMsmeCertificate('certificate_file', $msmeCertUploadDir, $uploadError);
+    if ($uploadError !== '') {
+        redirectWithFlash($selectedYear, '', htmlspecialchars($uploadError));
+    }
+
+    if (is_string($uploadedCert)) {
+        $certificateFile = $uploadedCert;
+        if ($existingCert !== '') {
+            deleteMsmeCertificateFile($msmeCertUploadDir, $existingCert);
+        }
+    } elseif ($removeCert) {
+        $certificateFile = null;
+        if ($existingCert !== '') {
+            deleteMsmeCertificateFile($msmeCertUploadDir, $existingCert);
+        }
+    } else {
+        $certificateFile = ($existingCert !== '') ? $existingCert : null;
+    }
 
     if ($rowId > 0) {
         $stmtUpd = $conn->prepare("
             UPDATE `msme_client_records`
             SET `return_ay` = ?, `sl_no` = ?, `client_name` = ?, `trade_name` = ?,
-                `registration_no` = ?, `email_id` = ?, `mobile_no` = ?, `notes_remarks` = ?
+                `registration_no` = ?, `email_id` = ?, `mobile_no` = ?, `notes_remarks` = ?,
+                `certificate_file` = ?
             WHERE `id` = ?
             LIMIT 1
         ");
         if ($stmtUpd) {
-            $stmtUpd->bind_param("ssssssssi", $rowYr, $slNo, $name, $tradeName, $regNo, $emailId, $mobileNo, $notes, $rowId);
+            $stmtUpd->bind_param("sssssssssi", $rowYr, $slNo, $name, $tradeName, $regNo, $emailId, $mobileNo, $notes, $certificateFile, $rowId);
             if ($stmtUpd->execute()) {
                 $stmtUpd->close();
                 redirectWithFlash($selectedYear, "Saved updated MSME record #{$rowId}.");
@@ -566,6 +679,7 @@ $emailCount = 0;
 $missingEmailCount = 0;
 $mobileCount = 0;
 $missingMobileCount = 0;
+$certCount = 0;
 $completeProfileCount = 0;
 
 foreach ($records as &$rec) {
@@ -574,14 +688,17 @@ foreach ($records as &$rec) {
     $hasEmail = ($rec['email_id'] !== '' && strpos($rec['email_id'], '@') !== false);
     $digitsOnly = preg_replace('/\D+/', '', $rec['mobile_no']) ?? '';
     $hasMobile = (strlen($digitsOnly) >= 10);
+    $hasCert = (($rec['certificate_file'] ?? '') !== '');
 
     $rec['_has_udyam'] = $hasUdyam ? 1 : 0;
     $rec['_has_email'] = $hasEmail ? 1 : 0;
     $rec['_has_mobile'] = $hasMobile ? 1 : 0;
+    $rec['_has_certificate'] = $hasCert ? 1 : 0;
 
     if ($hasUdyam) $udyamCount++; else $missingRegCount++;
     if ($hasEmail) $emailCount++; else $missingEmailCount++;
     if ($hasMobile) $mobileCount++; else $missingMobileCount++;
+    if ($hasCert) $certCount++;
     if ($hasUdyam && $hasEmail && $hasMobile) $completeProfileCount++;
 }
 unset($rec);
@@ -589,6 +706,7 @@ unset($rec);
 $udyamPct = $totalRecords > 0 ? number_format(($udyamCount / $totalRecords) * 100, 1) : '0.0';
 $emailPct = $totalRecords > 0 ? number_format(($emailCount / $totalRecords) * 100, 1) : '0.0';
 $mobilePct = $totalRecords > 0 ? number_format(($mobileCount / $totalRecords) * 100, 1) : '0.0';
+$certPct = $totalRecords > 0 ? number_format(($certCount / $totalRecords) * 100, 1) : '0.0';
 $completePct = $totalRecords > 0 ? number_format(($completeProfileCount / $totalRecords) * 100, 1) : '0.0';
 $modalDefaultYear = $selectedYear === 'ALL' ? '2026-27' : $selectedYear;
 
@@ -610,6 +728,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
     $modalDefaultYearJson = '"2026-27"';
 }
 ?>
+
 <!DOCTYPE html>
 <html lang="en">
 
@@ -1422,7 +1541,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
         <a href="../logout.php" style="margin-top:auto; color:#fca5a5;"><i class="fas fa-sign-out-alt"></i> Logout</a>
     </aside>
 
-        <!-- Main Workspace -->
+      <!-- Main Workspace -->
     <div class="main">
         <header class="admin-top-bar">
             <div class="brand-section">
@@ -1493,16 +1612,25 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                     <h2><?php echo (int)$mobileCount; ?> <span style="font-size:14px; font-weight:700; color:var(--text-muted);">(<?php echo htmlspecialchars($mobilePct); ?>%)</span></h2>
                     <div class="metric-sub"><i class="fas fa-external-link-alt"></i> Missing Mobile: <?php echo (int)$missingMobileCount; ?></div>
                 </button>
+
+                <button type="button" class="metric-card card-active" onclick="openBoxModal('certificate')">
+                    <div class="metric-header">
+                        <span class="metric-label">Certificates Uploaded</span>
+                        <div class="metric-icon-box"><i class="fas fa-file-pdf"></i></div>
+                    </div>
+                    <h2><?php echo (int)$certCount; ?> <span style="font-size:14px; font-weight:700; color:var(--text-muted);">(<?php echo htmlspecialchars($certPct); ?>%)</span></h2>
+                    <div class="metric-sub"><i class="fas fa-external-link-alt"></i> Missing Cert: <?php echo (int)max(0, $totalRecords - $certCount); ?></div>
+                </button>
             </div>
 
             <!-- Search & Actions Toolbar -->
             <div class="toolbar-card">
                 <div class="search-wrapper">
                     <i class="fas fa-search"></i>
-                    <input type="text" id="tableSearch" class="search-input" placeholder="Search Sl No., Name, Trade Name, Registration No, Email, Mobile, or Remarks..." oninput="filterRows()">
+                    <input type="text" id="tableSearch" class="search-input" placeholder="Search Sl No., Name, Trade Name, Registration No, Email, Mobile, Certificate, or Remarks..." oninput="filterRows()">
                 </div>
 
-                <a href="msme-tracker.php?download_msme=1" class="btn-export">
+                <a href="msme-tracker.php?download_msme=1&amp;yr=<?php echo urlencode($selectedYear); ?>" class="btn-export">
                     <i class="fas fa-file-excel"></i> Export CSV
                 </a>
 
@@ -1514,6 +1642,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             <!-- CSV / Excel (.xlsx) Import Bar -->
             <form method="post" enctype="multipart/form-data" id="importForm">
                 <input type="hidden" name="import_msme_csv" value="1">
+                <input type="hidden" name="return_ay" value="<?php echo htmlspecialchars($modalDefaultYear); ?>">
                 <div id="importDropZone" class="import-bar">
                     <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                         <i class="fas fa-file-import" style="font-size:18px; color:var(--navy);"></i>
@@ -1538,7 +1667,8 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                 <th>Reg: <?php echo (int)$udyamCount; ?> (<?php echo htmlspecialchars($udyamPct); ?>%)</th>
                                 <th>Emails: <?php echo (int)$emailCount; ?> (<?php echo htmlspecialchars($emailPct); ?>%)</th>
                                 <th>Mobiles: <?php echo (int)$mobileCount; ?> (<?php echo htmlspecialchars($mobilePct); ?>%)</th>
-                                <th>Full: <?php echo (int)$completeProfileCount; ?> (<?php echo htmlspecialchars($completePct); ?>%)</th>
+                                <th>Certs: <?php echo (int)$certCount; ?> (<?php echo htmlspecialchars($certPct); ?>%)</th>
+                                <th>Remarks</th>
                                 <th>Actions</th>
                             </tr>
                             <tr class="col-header-row">
@@ -1548,6 +1678,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                 <th>REGISTRATION NO</th>
                                 <th>EMAIL ID</th>
                                 <th>MOBILE</th>
+                                <th>Certificate</th>
                                 <th>Remarks</th>
                                 <th>Actions</th>
                             </tr>
@@ -1555,17 +1686,18 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                         <tbody>
                             <?php if (empty($records)): ?>
                                 <tr>
-                                    <td colspan="8" style="text-align:center; padding:28px; color:var(--text-muted); font-weight:600;">
+                                    <td colspan="9" style="text-align:center; padding:28px; color:var(--text-muted); font-weight:600;">
                                         No MSME records in the database yet. Upload a CSV/XLSX file above to populate.
                                     </td>
                                 </tr>
                             <?php else: ?>
                                 <?php foreach ($records as $rec): ?>
                                     <?php
+                                    $certVal = trim((string)($rec['certificate_file'] ?? ''));
                                     $searchHaystack = strtolower(implode(' ', [
                                         $rec['sl_no'], $rec['client_name'], $rec['trade_name'],
                                         $rec['registration_no'], $rec['email_id'], $rec['mobile_no'],
-                                        $rec['notes_remarks']
+                                        $rec['notes_remarks'], $certVal
                                     ]));
                                     ?>
                                     <tr class="msme-data-row" data-search="<?php echo htmlspecialchars($searchHaystack); ?>">
@@ -1591,6 +1723,15 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                                         <td>
                                             <?php if ($rec['mobile_no'] !== ''): ?>
                                                 <strong><?php echo htmlspecialchars($rec['mobile_no']); ?></strong>
+                                            <?php else: ?>
+                                                <span class="pill-badge pill-missing">Missing</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td>
+                                            <?php if ($certVal !== ''): ?>
+                                                <a href="<?php echo htmlspecialchars($msmeCertWebBase . rawurlencode(basename($certVal))); ?>" target="_blank" class="btn-sm" style="background:#dcfce7; color:#15803d; text-decoration:none; display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:6px; font-weight:700; font-size:12px;">
+                                                    <i class="fas fa-file-pdf"></i> View
+                                                </a>
                                             <?php else: ?>
                                                 <span class="pill-badge pill-missing">Missing</span>
                                             <?php endif; ?>
@@ -1641,6 +1782,7 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                             <th>REGISTRATION NO</th>
                             <th>EMAIL ID</th>
                             <th>MOBILE</th>
+                            <th>Certificate</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -1658,10 +1800,12 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                 <button type="button" class="close-modal-btn" onclick="closeMsmeModal()"><i class="fas fa-times"></i></button>
             </div>
 
-            <form method="post">
+            <form method="post" enctype="multipart/form-data">
                 <input type="hidden" id="flagAddRow" name="add_manual_row" value="1">
                 <input type="hidden" id="flagUpdateRow" name="update_full_row" value="0">
                 <input type="hidden" id="formRowId" name="row_id" value="">
+                <input type="hidden" id="edit_existing_certificate" name="existing_certificate" value="">
+                <input type="hidden" name="return_ay" id="f_return_ay" value="<?php echo htmlspecialchars($modalDefaultYear); ?>">
 
                 <div class="form-grid">
                     <div class="form-group">
@@ -1689,6 +1833,18 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
                         <input type="text" name="mobile_no" id="f_mobile_no">
                     </div>
                     <div class="form-group" style="grid-column: span 3;">
+                        <label>Certificate (PDF / JPG / PNG / WEBP — max 5 MB)</label>
+                        <input type="file" name="certificate_file" id="edit_certificate_file" accept=".pdf,.jpg,.jpeg,.png,.webp">
+                        <div id="edit_cert_preview" style="display:none; margin-top:6px; font-size:12px;">
+                            <a id="edit_cert_link" href="#" target="_blank" style="color:var(--navy); font-weight:700; text-decoration:none;">
+                                <i class="fas fa-external-link-alt"></i> View current certificate
+                            </a>
+                            <label style="display:inline-flex; align-items:center; gap:5px; margin-left:12px; font-weight:600; cursor:pointer; color:#b91c1c;">
+                                <input type="checkbox" name="remove_certificate" id="edit_remove_certificate" value="1"> Remove
+                            </label>
+                        </div>
+                    </div>
+                    <div class="form-group" style="grid-column: span 3;">
                         <label>Remarks</label>
                         <input type="text" name="notes_remarks" id="f_notes_remarks">
                     </div>
@@ -1699,8 +1855,9 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
         </div>
     </div>
 
-    <script>
+  <script>
         const MSME_RECORDS = <?php echo $recordsJson; ?>;
+        const MSME_CERT_WEB_BASE = <?php echo json_encode($msmeCertWebBase); ?>;
         let currentSummaryMode = 'all';
 
         function escapeHtml(str) {
@@ -1797,12 +1954,15 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             } else if (currentSummaryMode === 'mobile') {
                 filtered = MSME_RECORDS.filter(r => Number(r._has_mobile) === 1);
                 if (titleEl) titleEl.innerHTML = '<i class="fas fa-phone-alt" style="color:var(--danger);"></i> MSME Rows With Mobile No.';
+            } else if (currentSummaryMode === 'certificate') {
+                filtered = MSME_RECORDS.filter(r => Number(r._has_certificate) === 1);
+                if (titleEl) titleEl.innerHTML = '<i class="fas fa-file-pdf" style="color:var(--success);"></i> MSME Rows With Certificate Uploaded';
             } else {
                 if (titleEl) titleEl.innerHTML = '<i class="fas fa-industry" style="color:var(--navy);"></i> All MSME Rows';
             }
 
             const rows = filtered.filter(r => (
-                !q || [r.sl_no, r.client_name, r.trade_name, r.registration_no, r.email_id, r.mobile_no, r.notes_remarks].join(' ').toLowerCase().includes(q)
+                !q || [r.sl_no, r.client_name, r.trade_name, r.registration_no, r.email_id, r.mobile_no, r.certificate_file, r.notes_remarks].join(' ').toLowerCase().includes(q)
             ));
 
             if (pillsEl) {
@@ -1813,21 +1973,28 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             }
 
             if (!rows.length) {
-                tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:20px; color:#64748b;">No matching MSME records.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:20px; color:#64748b;">No matching MSME records.</td></tr>`;
                 return;
             }
 
-            tbody.innerHTML = rows.map(r => `
-                <tr>
-                    <td>${escapeHtml(r.sl_no)}</td>
-                    <td><strong>${escapeHtml(r.client_name)}</strong></td>
-                    <td>${escapeHtml(r.trade_name)}</td>
-                    <td>${r.registration_no ? `<span class="udyam-chip">${escapeHtml(r.registration_no)}</span>` : '<span class="pill-badge pill-missing">Missing</span>'}</td>
-                    <td>${r.email_id ? escapeHtml(r.email_id) : '<span class="pill-badge pill-missing">Missing</span>'}</td>
-                    <td>${r.mobile_no ? `<strong>${escapeHtml(r.mobile_no)}</strong>` : '<span class="pill-badge pill-missing">Missing</span>'}</td>
-                    <td>${rowActionsHtml(r.id)}</td>
-                </tr>
-            `).join('');
+            tbody.innerHTML = rows.map(r => {
+                const certFile = (r.certificate_file || '').trim();
+                const certHtml = certFile
+                    ? `<a href="${MSME_CERT_WEB_BASE}${encodeURIComponent(certFile)}" target="_blank" style="background:#dcfce7; color:#15803d; text-decoration:none; display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:6px; font-weight:700; font-size:12px;"><i class="fas fa-file-pdf"></i> View</a>`
+                    : '<span class="pill-badge pill-missing">Missing</span>';
+                return `
+                    <tr>
+                        <td>${escapeHtml(r.sl_no)}</td>
+                        <td><strong>${escapeHtml(r.client_name)}</strong></td>
+                        <td>${escapeHtml(r.trade_name)}</td>
+                        <td>${r.registration_no ? `<span class="udyam-chip">${escapeHtml(r.registration_no)}</span>` : '<span class="pill-badge pill-missing">Missing</span>'}</td>
+                        <td>${r.email_id ? escapeHtml(r.email_id) : '<span class="pill-badge pill-missing">Missing</span>'}</td>
+                        <td>${r.mobile_no ? `<strong>${escapeHtml(r.mobile_no)}</strong>` : '<span class="pill-badge pill-missing">Missing</span>'}</td>
+                        <td>${certHtml}</td>
+                        <td>${rowActionsHtml(r.id)}</td>
+                    </tr>
+                `;
+            }).join('');
         }
 
         function openAddModal() {
@@ -1835,10 +2002,16 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             document.getElementById('flagAddRow').value = '1';
             document.getElementById('flagUpdateRow').value = '0';
             document.getElementById('formRowId').value = '';
+            const yrEl = document.getElementById('f_return_ay');
+            if (yrEl) yrEl.value = <?php echo $modalDefaultYearJson; ?>;
             ['f_sl_no','f_client_name','f_trade_name','f_registration_no','f_email_id','f_mobile_no','f_notes_remarks'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
             });
+            document.getElementById('edit_existing_certificate').value = '';
+            document.getElementById('edit_certificate_file').value = '';
+            document.getElementById('edit_remove_certificate').checked = false;
+            document.getElementById('edit_cert_preview').style.display = 'none';
             document.getElementById('msmeModal')?.classList.add('open');
         }
 
@@ -1849,6 +2022,8 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             document.getElementById('flagAddRow').value = '0';
             document.getElementById('flagUpdateRow').value = '1';
             document.getElementById('formRowId').value = r.id;
+            const yrEl = document.getElementById('f_return_ay');
+            if (yrEl) yrEl.value = r.return_ay || <?php echo $modalDefaultYearJson; ?>;
 
             document.getElementById('f_sl_no').value = r.sl_no || '';
             document.getElementById('f_client_name').value = r.client_name || '';
@@ -1857,6 +2032,18 @@ if (!is_string($modalDefaultYearJson) || $modalDefaultYearJson === '') {
             document.getElementById('f_email_id').value = r.email_id || '';
             document.getElementById('f_mobile_no').value = r.mobile_no || '';
             document.getElementById('f_notes_remarks').value = r.notes_remarks || '';
+
+            const certFile = (r.certificate_file || '').trim();
+            document.getElementById('edit_existing_certificate').value = certFile;
+            document.getElementById('edit_certificate_file').value = '';
+            document.getElementById('edit_remove_certificate').checked = false;
+            const certPreview = document.getElementById('edit_cert_preview');
+            if (certFile) {
+                document.getElementById('edit_cert_link').href = MSME_CERT_WEB_BASE + encodeURIComponent(certFile);
+                certPreview.style.display = 'block';
+            } else {
+                certPreview.style.display = 'none';
+            }
 
             document.getElementById('msmeModal')?.classList.add('open');
         }
